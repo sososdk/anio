@@ -1,0 +1,20 @@
+name: anio_workspace
+description: Anio Dart packages workspace.
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+workspace:
+  - packages/*
+
+dev_dependencies:
+  melos: ^8.11.1
+
+melos:
+  command:
+    version:
+      mode: independent
+      branch: main
+    publish:
+      dryRun: true

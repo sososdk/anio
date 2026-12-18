@@ -1,0 +1,49 @@
+# Anio
+
+Pure Dart packages workspace managed with [Dart pub workspaces](https://dart.dev/tools/pub/workspaces) and [Melos](https://melos.invertase.dev/).
+
+## Packages
+
+| Package | Version | Description |
+| --- | --- | --- |
+| [`anio_example`](packages/anio_example) | 0.1.0 | Example package used to verify the workspace setup |
+
+## Requirements
+
+- Dart SDK `^3.11.0` (workspace glob support + Melos 8)
+- Melos is declared as a dev dependency in the root `pubspec.yaml`; no global activation required
+
+## Commands
+
+Run from the repository root:
+
+```bash
+# Install / resolve dependencies
+dart pub get
+
+# List workspace members
+dart pub workspace list
+dart run melos list
+
+# Bootstrap the workspace (after changing workspace members)
+dart run melos bootstrap
+
+# Format check (use `dart format .` to fix)
+dart run melos format --output none --set-exit-if-changed
+
+# Static analysis
+dart run melos analyze --fatal-infos --fatal-warnings
+
+# Tests
+dart run melos test
+
+# Publish dry run for one package
+dart pub -C packages/anio_example publish --dry-run
+```
+
+## Adding a package
+
+1. Create the package under `packages/<name>/` (automatically picked up by `packages/*`).
+2. Add `resolution: workspace` and `environment.sdk` (`^3.6.0` or higher) to its `pubspec.yaml`.
+3. Add `lints` and `test` to its `dev_dependencies`; do not create a package-level `analysis_options.yaml`.
+4. Run `dart pub get` at the root.
