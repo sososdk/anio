@@ -128,6 +128,20 @@ void main() {
       await source.close();
     });
 
+    test('asSource propagates errors after reading earlier data', () async {
+      final controller = StreamController<List<int>>();
+      final source = controller.stream.asSource();
+      controller.add([1, 2]);
+      controller.addError(StateError('boom'));
+      controller.close();
+      final buffer = Buffer();
+      expect(await source.read(buffer, 2), 2);
+      expect(buffer.readByteArray(), [1, 2]);
+      await expectLater(source.read(buffer, 2), throwsStateError);
+      await source.close();
+      await controller.done;
+    });
+
     test('asSource close cancels subscription', () async {
       final controller = StreamController<List<int>>();
       var cancelled = false;
@@ -203,6 +217,17 @@ void main() {
       await sink.close();
       await sink.close();
       await controller.close();
+    });
+
+    test('asSink write fails after underlying stream sink closes', () async {
+      final controller = StreamController<List<int>>();
+      controller.stream.listen((_) {});
+      final sink = controller.sink.asSink();
+      await controller.close();
+      await expectLater(
+        sink.write(Buffer()..writeString('a'), 1),
+        throwsStateError,
+      );
     });
   });
 

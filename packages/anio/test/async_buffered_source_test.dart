@@ -289,6 +289,74 @@ void main() {
       expect(await source.readAll(sink), 3);
       expect(sink.data.readString(), 'abc');
     });
+
+    test('readLineStrict handles CRLF across chunks and limits', () async {
+      final source = asyncBufferedUtf8('abc\r\ndef\n', maxChunk: 1);
+      expect(await source.readLineStrict(limit: 3), 'abc');
+      expect(await source.readLineStrict(limit: 3), 'def');
+    });
+
+    test('readUtf8CodePoint handles malformed and truncated input', () async {
+      final truncated = asyncBuffered([0xDF], maxChunk: 1);
+      await expectLater(
+        truncated.readUtf8CodePoint(),
+        throwsA(isA<EOFException>()),
+      );
+      final malformed = asyncBuffered([0xBF, 0x61], maxChunk: 1);
+      expect(await malformed.readUtf8CodePoint(), 0xFFFD);
+      expect(await malformed.readUtf8CodePoint(), 0x61);
+    });
+
+    test('indexOfBytes and rangeEquals across segments', () async {
+      final source = asyncBufferedUtf8('abcdefghij', maxChunk: 2);
+      expect(await source.indexOfBytes(ByteString.encodeUtf8('ef')), 4);
+      expect(await source.indexOfBytes(ByteString.encodeUtf8('ij')), 8);
+      expect(await source.indexOfBytes(ByteString.encodeUtf8('z')), -1);
+      expect(
+        await source.rangeEquals(
+          1,
+          ByteString.encodeUtf8('xbcd'),
+          bytesOffset: 1,
+          byteCount: 3,
+        ),
+        isTrue,
+      );
+      expect(
+        await source.rangeEquals(
+          0,
+          ByteString.encodeUtf8('abc'),
+          bytesOffset: 1,
+        ),
+        isFalse,
+      );
+    });
+
+    test('peek multiple and large', () async {
+      final data = 'abcdef${'g' * (8192 * 2)}hij';
+      final source = asyncBufferedUtf8(data, maxChunk: 8192);
+      expect(await source.readString(byteCount: 3), 'abc');
+      final peek1 = source.peek();
+      final peek2 = source.peek();
+      expect(await peek1.readString(byteCount: 3), 'def');
+      expect(await peek2.readString(byteCount: 3), 'def');
+      await peek2.skip(8192 * 2);
+      expect(await peek2.readString(byteCount: 3), 'hij');
+      expect(await peek2.request(1), isFalse);
+      expect(await peek1.readString(byteCount: 3), 'ggg');
+      expect(await source.readString(byteCount: 3), 'def');
+    });
+
+    test('long decimal and hex values across segments', () async {
+      final value = '${'0' * (8192 + 1)}1';
+      final source = asyncBufferedUtf8(value);
+      expect(await source.readDecimalLong(), 1);
+
+      final hexSource = asyncBufferedUtf8(
+        '${'a' * (8192 - 8)}FFFFFFFFFFFFFFFF',
+      );
+      await hexSource.skip(8192 - 8);
+      expect(await hexSource.readHexadecimalUnsignedLong(), -1);
+    });
   });
 }
 

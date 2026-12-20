@@ -8,6 +8,7 @@ final class _StreamSource implements AsyncSource {
   final Completer<bool> _closeSignal = Completer<bool>();
   List<int>? _current;
   int _offset = 0;
+  Future<void>? _closeFuture;
   bool _closed = false;
   bool _done = false;
 
@@ -54,9 +55,16 @@ final class _StreamSource implements AsyncSource {
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
     _closed = true;
+    final future = _closeStream();
+    _closeFuture = future;
+    return future;
+  }
+
+  Future<void> _closeStream() async {
     if (!_closeSignal.isCompleted) _closeSignal.complete(false);
     _current = null;
     _offset = 0;

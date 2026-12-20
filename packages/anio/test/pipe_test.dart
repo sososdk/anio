@@ -285,6 +285,43 @@ void main() {
       await pipe.source().close();
     });
 
+    test('closing another sink handle unblocks blocked write', () async {
+      final pipe = Pipe(maxBufferSize: 2);
+      final sink1 = pipe.sink();
+      final sink2 = pipe.sink();
+      await sink1.writeString('abcd');
+      final emitFuture = sink1.emit();
+      final emitExpectation = expectLater(emitFuture, throwsStateError);
+      await _pump();
+      await sink2.close();
+      await emitExpectation;
+      expect(sink1.buffer.size, 2);
+      expect(await pipe.source().readString(byteCount: 2), 'ab');
+    });
+
+    test('cancel clears bytes prefetched by buffered source', () async {
+      final pipe = Pipe();
+      final sink = pipe.sink();
+      await sink.writeString('abc');
+      await sink.emit();
+      final source = pipe.source();
+      expect(await source.readByte(), 0x61);
+      pipe.cancel();
+      await expectLater(source.readByte(), throwsA(isA<EOFException>()));
+      expect(await source.readByteArray(), isEmpty);
+    });
+
+    test('cancel rejects writes on existing buffered sink wrapper', () async {
+      final pipe = Pipe();
+      final sink = pipe.sink();
+      await sink.writeString('abc');
+      pipe.cancel();
+      await expectLater(sink.writeString('def'), throwsStateError);
+      await expectLater(sink.flush(), throwsStateError);
+      await sink.close();
+      expect(sink.buffer.size, 0);
+    });
+
     test('cancel interrupts sink write', () async {
       final pipe = Pipe(maxBufferSize: 4);
       final sink = pipe.sink();

@@ -8,6 +8,7 @@ final class RealAsyncBufferedSource implements AsyncBufferedSource {
 
   final AsyncSource _source;
   final Buffer _buffer = Buffer();
+  Future<void>? _closeFuture;
   bool _closed = false;
 
   @override
@@ -467,9 +468,16 @@ final class RealAsyncBufferedSource implements AsyncBufferedSource {
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
     _closed = true;
+    final future = _closeSource();
+    _closeFuture = future;
+    return future;
+  }
+
+  Future<void> _closeSource() async {
     try {
       await _source.close();
     } finally {

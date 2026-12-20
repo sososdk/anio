@@ -29,16 +29,26 @@ class Pipe {
   final Buffer _buffer = Buffer();
   final List<Completer<void>> _readWaiters = <Completer<void>>[];
   final List<Completer<void>> _writeWaiters = <Completer<void>>[];
+  final List<RealAsyncBufferedSource> _sources = <RealAsyncBufferedSource>[];
+  final List<RealAsyncBufferedSink> _sinks = <RealAsyncBufferedSink>[];
   bool _sinkClosed = false;
   bool _sourceClosed = false;
   bool _canceled = false;
   bool _folded = false;
 
   /// Returns the reading end of this pipe as an [AsyncBufferedSource].
-  AsyncBufferedSource source() => RealAsyncBufferedSource(_PipeSource(this));
+  AsyncBufferedSource source() {
+    final source = RealAsyncBufferedSource(_PipeSource(this));
+    _sources.add(source);
+    return source;
+  }
 
   /// Returns the writing end of this pipe as an [AsyncBufferedSink].
-  AsyncBufferedSink sink() => RealAsyncBufferedSink(_PipeSink(this));
+  AsyncBufferedSink sink() {
+    final sink = RealAsyncBufferedSink(_PipeSink(this));
+    _sinks.add(sink);
+    return sink;
+  }
 
   /// Reads this pipe until its sink is closed and writes every byte to [sink].
   ///
@@ -61,12 +71,24 @@ class Pipe {
 
   /// Cancels this pipe, discarding buffered bytes and waking all waiters.
   ///
-  /// Pending and future writes fail with a [StateError]; pending reads return
-  /// `-1` and future reads on an open source return `-1`.
+  /// Buffered bytes already prefetched by endpoints created from [source] are
+  /// discarded, and buffered sinks created from [sink] reject further writes
+  /// with a [StateError]. Pending writes fail with a [StateError]; pending
+  /// low-level reads return `-1` and future low-level reads on an open source
+  /// return `-1`. Buffered read helpers report end of input according to their
+  /// normal EOF behavior.
   void cancel() {
     if (_canceled) return;
     _canceled = true;
     _buffer.clear();
+    for (final source in _sources) {
+      source.buffer.clear();
+    }
+    for (final sink in _sinks) {
+      sink._cancel();
+    }
+    _sources.clear();
+    _sinks.clear();
     _wakeAll(_readWaiters);
     _wakeAll(_writeWaiters);
   }
@@ -135,14 +157,16 @@ final class _PipeSink implements AsyncSink {
 
   @override
   Future<void> write(Buffer source, int byteCount) async {
-    if (_closed) throw StateError('closed');
+    if (_closed || _pipe._sinkClosed) throw StateError('closed');
     if (byteCount < 0 || byteCount > source.size) {
       throw RangeError.range(byteCount, 0, source.size, 'byteCount');
     }
     if (byteCount == 0) return;
     while (byteCount > 0) {
       if (_pipe._canceled) throw StateError('canceled');
-      if (_pipe._sourceClosed) throw StateError('closed');
+      if (_closed || _pipe._sinkClosed || _pipe._sourceClosed) {
+        throw StateError('closed');
+      }
       final space = _pipe.maxBufferSize - _pipe._buffer.size;
       if (space > 0) {
         final toWrite = _min(byteCount, space);
@@ -157,7 +181,7 @@ final class _PipeSink implements AsyncSink {
 
   @override
   Future<void> flush() async {
-    if (_closed) throw StateError('closed');
+    if (_closed || _pipe._sinkClosed) throw StateError('closed');
     if (_pipe._canceled) throw StateError('canceled');
     if (_pipe._sourceClosed && _pipe._buffer.isNotEmpty) {
       throw StateError('closed');
@@ -173,5 +197,6 @@ final class _PipeSink implements AsyncSink {
     _closed = true;
     _pipe._sinkClosed = true;
     _pipe._wakeAll(_pipe._readWaiters);
+    _pipe._wakeAll(_pipe._writeWaiters);
   }
 }

@@ -36,6 +36,16 @@ final class _AsyncSource implements AsyncSource {
   }
 }
 
+final class _DelayedCloseAsyncSource implements AsyncSource {
+  final Completer<void> closeGate = Completer<void>();
+
+  @override
+  Future<int> read(Buffer sink, int byteCount) async => -1;
+
+  @override
+  Future<void> close() => closeGate.future;
+}
+
 final class _SyncSink implements Sink {
   final Buffer data = Buffer();
   int flushCount = 0;
@@ -167,6 +177,18 @@ void main() {
         ..writeByte(0x0A);
       expect(buffer.readLineStrict(encoding: latin1, limit: 1), 'è');
     });
+
+    test('empty rangeEquals accepts offsets beyond the end', () {
+      expect(
+        Buffer().rangeEquals(10, ByteString.empty, byteCount: 0),
+        isTrue,
+      );
+      final source = _SyncSource(Buffer()).buffer();
+      expect(
+        source.rangeEquals(10, ByteString.empty, byteCount: 0),
+        isTrue,
+      );
+    });
   });
 
   group('Asynchronous interfaces', () {
@@ -285,6 +307,24 @@ void main() {
       expect(result, isA<Future<int>>());
       expect(await result, 3);
       expect(sink.data.readString(), 'abc');
+    });
+
+    test('empty rangeEquals accepts offsets beyond the end', () async {
+      final source = _AsyncSource(Buffer()).buffer();
+      expect(
+        await source.rangeEquals(10, ByteString.empty, byteCount: 0),
+        isTrue,
+      );
+    });
+
+    test('repeated close returns the same future', () async {
+      final delegate = _DelayedCloseAsyncSource();
+      final source = delegate.buffer();
+      final first = source.close();
+      final second = source.close();
+      expect(identical(first, second), isTrue);
+      delegate.closeGate.complete();
+      await Future.wait([first, second]);
     });
   });
 

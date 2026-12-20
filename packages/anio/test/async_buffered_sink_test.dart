@@ -98,6 +98,36 @@ final class _FailingAsyncSource implements AsyncSource {
   Future<void> close() async {}
 }
 
+final class _ZeroAsyncSource implements AsyncSource {
+  @override
+  Future<int> read(Buffer sink, int byteCount) async => 0;
+
+  @override
+  Future<void> close() async {}
+}
+
+final class _FlakyAsyncSink implements AsyncSink {
+  final Buffer data = Buffer();
+  final List<int> writeSizes = <int>[];
+  bool failNext = false;
+
+  @override
+  Future<void> write(Buffer source, int byteCount) async {
+    if (failNext) {
+      failNext = false;
+      throw StateError('boom');
+    }
+    writeSizes.add(byteCount);
+    data.write(source, byteCount);
+  }
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  Future<void> close() async {}
+}
+
 void main() {
   group('AsyncBufferedSink', () {
     test('write nothing and flush', () async {
@@ -230,6 +260,67 @@ void main() {
         buffered.writeAll(_FailingAsyncSource()),
         throwsStateError,
       );
+    });
+
+    test('writeFrom and writeAll reject sources returning zero', () async {
+      final sink = _RecordingAsyncSink();
+      final buffered = sink.buffer();
+      await expectLater(
+        buffered.writeFrom(_ZeroAsyncSource(), 1),
+        throwsStateError,
+      );
+      await expectLater(
+        buffered.writeAll(_ZeroAsyncSource()),
+        throwsStateError,
+      );
+    });
+
+    test('failed auto emission retains bytes for retry', () async {
+      final sink = _FlakyAsyncSink()..failNext = true;
+      final buffered = sink.buffer();
+      await expectLater(
+        buffered.writeString('a' * 8192),
+        throwsStateError,
+      );
+      expect(buffered.buffer.size, 8192);
+      await buffered.flush();
+      expect(sink.data.size, 8192);
+      expect(sink.writeSizes, [8192]);
+      expect(buffered.buffer.size, 0);
+    });
+
+    test('failed flush retains bytes for retry', () async {
+      final sink = _FlakyAsyncSink()..failNext = true;
+      final buffered = sink.buffer();
+      await buffered.writeString('abc');
+      await expectLater(buffered.flush(), throwsStateError);
+      expect(buffered.buffer.size, 3);
+      expect(buffered.buffer.snapshot().utf8(), 'abc');
+      await buffered.flush();
+      expect(sink.data.readString(), 'abc');
+      expect(buffered.buffer.size, 0);
+    });
+
+    test('writeAll runs in call order with writes and flush', () async {
+      final sink = _ControlledAsyncSink();
+      final gate = Completer<void>();
+      sink.gates.add(gate);
+      final buffered = sink.buffer();
+      final write1 = buffered.writeString('a' * 8192);
+      final writeAllFuture = buffered.writeAll(
+        _ChunkedAsyncSource([
+          [1, 2, 3],
+        ]),
+      );
+      final write2 = buffered.writeString('z');
+      final flushFuture = buffered.flush();
+      gate.complete();
+      expect(await writeAllFuture, 3);
+      await Future.wait([write1, write2, flushFuture]);
+      expect(sink.writeSizes, [8192, 4]);
+      expect(sink.data.readByteArray(byteCount: 8192), List.filled(8192, 97));
+      expect(sink.data.readByteArray(), [1, 2, 3, 122]);
+      expect(buffered.buffer.size, 0);
     });
 
     test('close waits for pending auto emission', () async {

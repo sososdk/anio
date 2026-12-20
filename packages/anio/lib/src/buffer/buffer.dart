@@ -1017,10 +1017,9 @@ final class Buffer implements BufferedSource, BufferedSink {
   }) {
     final count = byteCount ?? bytes.length - bytesOffset;
     if (offset < 0 || bytesOffset < 0 || count < 0) return false;
-    if (offset > _size - count || bytesOffset > bytes.length - count) {
-      return false;
-    }
+    if (bytesOffset > bytes.length - count) return false;
     if (count == 0) return true;
+    if (offset > _size - count) return false;
     var skip = offset;
     var segment = _head!;
     while (skip >= segment.limit - segment.pos) {
