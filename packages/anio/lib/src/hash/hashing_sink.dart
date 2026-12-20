@@ -4,7 +4,7 @@ part of '../../anio.dart';
 ///
 /// The [hash] getter returns the hash of the bytes written since creation or
 /// the previous [hash] call and resets the hash state.
-final class HashingSink implements Sink {
+final class HashingSink with _CloseGuard implements Sink {
   /// Creates a hashing sink that forwards bytes to [sink] while hashing them
   /// with [function].
   HashingSink(Sink sink, HashFunction function)
@@ -39,7 +39,6 @@ final class HashingSink implements Sink {
   final Sink _sink;
   final HashFunction _function;
   _DigestAccumulator _accumulator;
-  bool _closed = false;
 
   /// Returns the hash of bytes written so far and resets the hash state.
   ///
@@ -53,7 +52,7 @@ final class HashingSink implements Sink {
 
   @override
   void write(Buffer source, int byteCount) {
-    if (_closed) throw StateError('closed');
+    _checkOpen();
     RangeError.checkValidRange(0, byteCount, source.size);
     if (byteCount > 0) {
       source._forEachRange(
@@ -67,14 +66,13 @@ final class HashingSink implements Sink {
 
   @override
   void flush() {
-    if (_closed) throw StateError('closed');
+    _checkOpen();
     _sink.flush();
   }
 
   @override
   void close() {
-    if (_closed) return;
-    _closed = true;
+    if (!_beginClose()) return;
     _sink.close();
   }
 }
@@ -83,7 +81,7 @@ final class HashingSink implements Sink {
 ///
 /// The [hash] getter returns the hash of the bytes written since creation or
 /// the previous [hash] call and resets the hash state.
-final class AsyncHashingSink implements AsyncSink {
+final class AsyncHashingSink with _CloseGuard implements AsyncSink {
   /// Creates a hashing sink that forwards bytes to [sink] while hashing them
   /// with [function].
   AsyncHashingSink(AsyncSink sink, HashFunction function)
@@ -118,8 +116,6 @@ final class AsyncHashingSink implements AsyncSink {
   final AsyncSink _sink;
   final HashFunction _function;
   _DigestAccumulator _accumulator;
-  bool _closed = false;
-  Future<void>? _closeFuture;
 
   /// Returns the hash of bytes written so far and resets the hash state.
   ///
@@ -133,7 +129,7 @@ final class AsyncHashingSink implements AsyncSink {
 
   @override
   Future<void> write(Buffer source, int byteCount) async {
-    if (_closed) throw StateError('closed');
+    _checkOpen();
     RangeError.checkValidRange(0, byteCount, source.size);
     if (byteCount > 0) {
       source._forEachRange(
@@ -147,17 +143,10 @@ final class AsyncHashingSink implements AsyncSink {
 
   @override
   Future<void> flush() async {
-    if (_closed) throw StateError('closed');
+    _checkOpen();
     await _sink.flush();
   }
 
   @override
-  Future<void> close() {
-    final existing = _closeFuture;
-    if (existing != null) return existing;
-    _closed = true;
-    final future = Future<void>.sync(_sink.close);
-    _closeFuture = future;
-    return future;
-  }
+  Future<void> close() => _closeOnce(_sink.close);
 }

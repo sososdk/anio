@@ -112,15 +112,14 @@ class Pipe {
   }
 }
 
-final class _PipeSource implements AsyncSource {
+final class _PipeSource with _CloseGuard implements AsyncSource {
   _PipeSource(this._pipe);
 
   final Pipe _pipe;
-  bool _closed = false;
 
   @override
   Future<int> read(Buffer sink, int byteCount) async {
-    if (_closed) throw StateError('closed');
+    _checkOpen();
     RangeError.checkNotNegative(byteCount, 'byteCount');
     if (byteCount == 0) return 0;
     while (true) {
@@ -135,36 +134,34 @@ final class _PipeSource implements AsyncSource {
       }
       if (_pipe._sinkClosed || _pipe._sourceClosed) return -1;
       await _pipe._awaitSignal(_pipe._readWaiters);
-      if (_closed) return -1;
+      if (_isClosed) return -1;
     }
   }
 
   @override
   Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
+    if (!_beginClose()) return;
     _pipe._sourceClosed = true;
     _pipe._wakeAll(_pipe._readWaiters);
     _pipe._wakeAll(_pipe._writeWaiters);
   }
 }
 
-final class _PipeSink implements AsyncSink {
+final class _PipeSink with _CloseGuard implements AsyncSink {
   _PipeSink(this._pipe);
 
   final Pipe _pipe;
-  bool _closed = false;
 
   @override
   Future<void> write(Buffer source, int byteCount) async {
-    if (_closed || _pipe._sinkClosed) throw StateError('closed');
+    if (_isClosed || _pipe._sinkClosed) throw StateError('closed');
     if (byteCount < 0 || byteCount > source.size) {
       throw RangeError.range(byteCount, 0, source.size, 'byteCount');
     }
     if (byteCount == 0) return;
     while (byteCount > 0) {
       if (_pipe._canceled) throw StateError('canceled');
-      if (_closed || _pipe._sinkClosed || _pipe._sourceClosed) {
+      if (_isClosed || _pipe._sinkClosed || _pipe._sourceClosed) {
         throw StateError('closed');
       }
       final space = _pipe.maxBufferSize - _pipe._buffer.size;
@@ -181,7 +178,7 @@ final class _PipeSink implements AsyncSink {
 
   @override
   Future<void> flush() async {
-    if (_closed || _pipe._sinkClosed) throw StateError('closed');
+    if (_isClosed || _pipe._sinkClosed) throw StateError('closed');
     if (_pipe._canceled) throw StateError('canceled');
     if (_pipe._sourceClosed && _pipe._buffer.isNotEmpty) {
       throw StateError('closed');
@@ -190,11 +187,11 @@ final class _PipeSink implements AsyncSink {
 
   @override
   Future<void> close() async {
-    if (_closed) return;
+    if (_isClosed) return;
     if (_pipe._sourceClosed && _pipe._buffer.isNotEmpty) {
       throw StateError('closed');
     }
-    _closed = true;
+    _beginClose();
     _pipe._sinkClosed = true;
     _pipe._wakeAll(_pipe._readWaiters);
     _pipe._wakeAll(_pipe._writeWaiters);

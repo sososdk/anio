@@ -1,20 +1,15 @@
 part of '../../anio.dart';
 
 /// A synchronous [BufferedSource] that buffers reads from a delegate [Source].
-final class RealBufferedSource implements BufferedSource {
+final class RealBufferedSource with _CloseGuard implements BufferedSource {
   /// Creates a buffered source that reads from [source].
   RealBufferedSource(this._source);
 
   final Source _source;
   final Buffer _buffer = Buffer();
-  bool _closed = false;
 
   @override
   Buffer get buffer => _buffer;
-
-  void _checkOpen() {
-    if (_closed) throw StateError('closed');
-  }
 
   int _readFromSource() {
     final readCount = _source.read(_buffer, Segment.size);
@@ -467,8 +462,7 @@ final class RealBufferedSource implements BufferedSource {
 
   @override
   void close() {
-    if (_closed) return;
-    _closed = true;
+    if (!_beginClose()) return;
     try {
       _source.close();
     } finally {
@@ -480,19 +474,18 @@ final class RealBufferedSource implements BufferedSource {
   String toString() => 'buffered($_source)';
 }
 
-final class _PeekSource implements Source {
+final class _PeekSource with _CloseGuard implements Source {
   _PeekSource(this._upstream)
       : _startVersion = _upstream._buffer._consumeVersion;
 
   final RealBufferedSource _upstream;
   final int _startVersion;
   int _pos = 0;
-  bool _closed = false;
 
   @override
   int read(Buffer sink, int byteCount) {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    if (_closed) throw StateError('closed');
+    _checkOpen();
     final buffer = _upstream._buffer;
     if (buffer._consumeVersion != _startVersion) {
       throw StateError(
@@ -514,6 +507,6 @@ final class _PeekSource implements Source {
 
   @override
   void close() {
-    _closed = true;
+    _markClosed();
   }
 }

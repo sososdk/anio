@@ -2,21 +2,17 @@ part of '../../anio.dart';
 
 /// An asynchronous [AsyncBufferedSource] that buffers reads from a delegate
 /// [AsyncSource].
-final class RealAsyncBufferedSource implements AsyncBufferedSource {
+final class RealAsyncBufferedSource
+    with _CloseGuard
+    implements AsyncBufferedSource {
   /// Creates a buffered source that reads from [source].
   RealAsyncBufferedSource(this._source);
 
   final AsyncSource _source;
   final Buffer _buffer = Buffer();
-  Future<void>? _closeFuture;
-  bool _closed = false;
 
   @override
   Buffer get buffer => _buffer;
-
-  void _checkOpen() {
-    if (_closed) throw StateError('closed');
-  }
 
   Future<int> _readFromSource() async {
     final readCount = await _source.read(_buffer, Segment.size);
@@ -468,14 +464,7 @@ final class RealAsyncBufferedSource implements AsyncBufferedSource {
   }
 
   @override
-  Future<void> close() {
-    final existing = _closeFuture;
-    if (existing != null) return existing;
-    _closed = true;
-    final future = _closeSource();
-    _closeFuture = future;
-    return future;
-  }
+  Future<void> close() => _closeOnce(_closeSource);
 
   Future<void> _closeSource() async {
     try {
@@ -489,19 +478,18 @@ final class RealAsyncBufferedSource implements AsyncBufferedSource {
   String toString() => 'buffered($_source)';
 }
 
-final class _AsyncPeekSource implements AsyncSource {
+final class _AsyncPeekSource with _CloseGuard implements AsyncSource {
   _AsyncPeekSource(this._upstream)
       : _startVersion = _upstream._buffer._consumeVersion;
 
   final RealAsyncBufferedSource _upstream;
   final int _startVersion;
   int _pos = 0;
-  bool _closed = false;
 
   @override
   Future<int> read(Buffer sink, int byteCount) async {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    if (_closed) throw StateError('closed');
+    _checkOpen();
     final buffer = _upstream._buffer;
     if (buffer._consumeVersion != _startVersion) {
       throw StateError(
@@ -523,6 +511,6 @@ final class _AsyncPeekSource implements AsyncSource {
 
   @override
   Future<void> close() async {
-    _closed = true;
+    _markClosed();
   }
 }

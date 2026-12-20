@@ -18,6 +18,7 @@ part 'src/buffer/buffer.dart';
 part 'src/byte_string/byte_string.dart';
 part 'src/byte_string/segmented_byte_string.dart';
 part 'src/io/exceptions.dart';
+part 'src/io/close_guard.dart';
 part 'src/io/source.dart';
 part 'src/io/sink.dart';
 part 'src/io/buffered_source.dart';

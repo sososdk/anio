@@ -95,24 +95,23 @@ final class _DigestCapture implements core.Sink<crypto.Digest> {
   void close() {}
 }
 
-final class _DigestAccumulator {
+final class _DigestAccumulator with _CloseGuard {
   _DigestAccumulator(convert.Converter<List<int>, crypto.Digest> converter) {
     _sink = converter.startChunkedConversion(_capture);
   }
 
   final _DigestCapture _capture = _DigestCapture();
   late final core.Sink<List<int>> _sink;
-  bool _closed = false;
 
   void addSlice(Uint8List data, int start, int end) {
-    if (_closed) throw StateError('Hash accumulator is closed');
+    _checkOpen('Hash accumulator is closed');
     if (start == end) return;
     _sink.add(Uint8List.sublistView(data, start, end));
   }
 
   ByteString close() {
-    if (_closed) throw StateError('Hash accumulator is closed');
-    _closed = true;
+    _checkOpen('Hash accumulator is closed');
+    _markClosed();
     _sink.close();
     final digest = _capture.digest;
     if (digest == null) {

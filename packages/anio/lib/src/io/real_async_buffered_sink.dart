@@ -2,27 +2,23 @@ part of '../../anio.dart';
 
 /// An asynchronous [AsyncBufferedSink] that buffers writes in memory before
 /// forwarding complete segments to a delegate [AsyncSink].
-final class RealAsyncBufferedSink implements AsyncBufferedSink {
+final class RealAsyncBufferedSink
+    with _CloseGuard
+    implements AsyncBufferedSink {
   /// Creates a buffered sink that forwards writes to [sink].
   RealAsyncBufferedSink(this._sink);
 
   final AsyncSink _sink;
   final Buffer _buffer = Buffer();
   Future<void>? _pending;
-  Future<void>? _closeFuture;
-  bool _closed = false;
   bool _canceled = false;
 
   @override
   Buffer get buffer => _buffer;
 
-  void _checkOpen() {
-    if (_closed) throw StateError('closed');
-  }
-
   void _cancel() {
     _canceled = true;
-    _closed = true;
+    _markClosed();
     _buffer.clear();
   }
 
@@ -266,17 +262,7 @@ final class RealAsyncBufferedSink implements AsyncBufferedSink {
   }
 
   @override
-  Future<void> close() {
-    if (_closed) {
-      final existing = _closeFuture;
-      if (existing != null) return existing;
-      return Future<void>.value();
-    }
-    _closed = true;
-    final future = _schedule(_closeAction);
-    _closeFuture = future;
-    return future;
-  }
+  Future<void> close() => _closeOnce(() => _schedule(_closeAction));
 
   Future<void> _closeAction() async {
     Object? firstError;

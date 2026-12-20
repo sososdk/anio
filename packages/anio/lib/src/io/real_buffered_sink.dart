@@ -2,20 +2,15 @@ part of '../../anio.dart';
 
 /// A synchronous [BufferedSink] that buffers writes in memory before
 /// forwarding complete segments to a delegate [Sink].
-final class RealBufferedSink implements BufferedSink {
+final class RealBufferedSink with _CloseGuard implements BufferedSink {
   /// Creates a buffered sink that forwards writes to [sink].
   RealBufferedSink(this._sink);
 
   final Sink _sink;
   final Buffer _buffer = Buffer();
-  bool _closed = false;
 
   @override
   Buffer get buffer => _buffer;
-
-  void _checkOpen() {
-    if (_closed) throw StateError('closed');
-  }
 
   void _emitAll() {
     final count = _buffer.size;
@@ -166,8 +161,7 @@ final class RealBufferedSink implements BufferedSink {
 
   @override
   void close() {
-    if (_closed) return;
-    _closed = true;
+    if (!_beginClose()) return;
     Object? firstError;
     StackTrace? firstStack;
     try {
