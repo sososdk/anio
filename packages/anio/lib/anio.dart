@@ -1,0 +1,39 @@
+/// A pure Dart I/O library providing immutable byte strings, a segmented byte
+/// buffer, synchronous and asynchronous sources and sinks, buffered reads and
+/// writes, stream adapters, a bounded pipe, and incremental hashing.
+library;
+
+import 'dart:async';
+import 'dart:convert' as convert;
+import 'dart:core';
+import 'dart:core' as core;
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as crypto;
+
+import 'src/buffer/segment.dart';
+import 'src/buffer/segment_pool.dart';
+
+part 'src/buffer/buffer.dart';
+part 'src/byte_string/byte_string.dart';
+part 'src/byte_string/segmented_byte_string.dart';
+part 'src/io/exceptions.dart';
+part 'src/io/source.dart';
+part 'src/io/sink.dart';
+part 'src/io/buffered_source.dart';
+part 'src/io/buffered_sink.dart';
+part 'src/io/real_buffered_source.dart';
+part 'src/io/real_buffered_sink.dart';
+part 'src/io/async_source.dart';
+part 'src/io/async_sink.dart';
+part 'src/io/async_buffered_source.dart';
+part 'src/io/async_buffered_sink.dart';
+part 'src/io/real_async_buffered_source.dart';
+part 'src/io/real_async_buffered_sink.dart';
+part 'src/io/forwarding.dart';
+part 'src/io/blackhole.dart';
+part 'src/io/pipe.dart';
+part 'src/adapters/stream_adapters.dart';
+part 'src/hash/hash_function.dart';
+part 'src/hash/hashing_source.dart';
+part 'src/hash/hashing_sink.dart';

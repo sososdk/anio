@@ -1,0 +1,23 @@
+part of '../../anio.dart';
+
+/// A destination for bytes that accepts data asynchronously.
+abstract interface class AsyncSink {
+  /// Writes [byteCount] bytes from [source] to this sink and consumes them.
+  Future<void> write(Buffer source, int byteCount);
+
+  /// Flushes any buffered data to the underlying destination.
+  Future<void> flush();
+
+  /// Closes this sink and releases any associated resources.
+  Future<void> close();
+}
+
+/// Convenience operations for [AsyncSink].
+extension AsyncSinkExtensions on AsyncSink {
+  /// Wraps this sink in an [AsyncBufferedSink].
+  ///
+  /// If this sink is already buffered asynchronously, it is returned as-is.
+  AsyncBufferedSink buffer() => this is AsyncBufferedSink
+      ? this as AsyncBufferedSink
+      : RealAsyncBufferedSink(this);
+}

@@ -1,0 +1,18 @@
+## 3.0.0
+
+- Initial release of the rewritten `anio` package.
+- Added immutable `ByteString` values with hex, Base64, UTF-8, and string codecs; implements `Iterable<int>`.
+- Added segment-based `Buffer` with pooled 8 KiB segments, zero-copy snapshots, shared-segment copies, and whole-segment moves.
+- Split I/O into synchronous and asynchronous interfaces:
+  - Synchronous: `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `RealBufferedSource`, `RealBufferedSink`.
+  - Asynchronous: `AsyncSource`, `AsyncSink`, `AsyncBufferedSource`, `AsyncBufferedSink`, `RealAsyncBufferedSource`, `RealAsyncBufferedSink`.
+- `Buffer` implements `BufferedSource` and `BufferedSink` (and transitively `Source`/`Sink`) with synchronous in-memory operations.
+- Buffered sinks automatically write complete 8 KiB segments to the underlying sink; partial segments remain buffered until `emit`, `emitCompleteSegments`, `flush`, or `close`.
+- Added `readString`/`writeString` with optional `Encoding` (UTF-8 by default), `readLine`/`readLineStrict` with optional `Encoding` and `limit`, and retained UTF-8 code point helpers.
+- Integer read/write methods accept an optional `Endian` argument (big-endian by default) and use signed byte semantics.
+- Added `Stream<List<int>>` and `StreamSink<List<int>>` adapters, synchronous and asynchronous forwarding/hashing wrappers, and `blackholeSink()` / `asyncBlackholeSink()`.
+- Added a bounded asynchronous `Pipe` with backpressure, cancellation, and `fold`.
+- Added incremental MD5, SHA-1, SHA-256, SHA-512, and HMAC hashing, plus convenience hash helpers on `ByteString` and `Buffer`.
+- Added `readFully`/`readFullyInto`, `ByteString.copyInto`, constant-time equality, lenient Base64/hex decoding, and debug `toString` formatting.
+- Added buffered substring and byte-array helpers, `readAll`/`writeAll`/`writeFrom` segment batching, and `peek` support.
+- Time limits are handled with Dart's standard `Future.timeout` and `Stream.timeout` APIs; `EOFException` is provided for unexpected end of input.

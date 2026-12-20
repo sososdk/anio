@@ -6,6 +6,7 @@ Pure Dart packages workspace managed with [Dart pub workspaces](https://dart.dev
 
 | Package | Version | Description |
 | --- | --- | --- |
+| [`anio`](packages/anio) | 3.0.0 | Pure Dart I/O library: byte strings, segmented buffers, sync/async sources and sinks, hashing |
 | [`anio_example`](packages/anio_example) | 0.1.0 | Example package used to verify the workspace setup |
 
 ## Requirements
