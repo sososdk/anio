@@ -3,6 +3,28 @@ part of '../../anio.dart';
 int _min(int a, int b) => a < b ? a : b;
 int _max(int a, int b) => a > b ? a : b;
 
+/// Throws an [ArgumentError] unless [encoding] encodes `\n` as the single
+/// byte `0x0A` and `\r\n` as the bytes `0x0D 0x0A`.
+///
+/// Line reads locate line terminators by scanning for these bytes, so they
+/// support ASCII-compatible encodings such as UTF-8, ASCII, and Latin-1 only.
+void _checkLineEncoding(convert.Encoding encoding) {
+  final newline = encoding.encode('\n');
+  final crlf = encoding.encode('\r\n');
+  if (newline.length == 1 &&
+      newline[0] == 0x0A &&
+      crlf.length == 2 &&
+      crlf[0] == 0x0D &&
+      crlf[1] == 0x0A) {
+    return;
+  }
+  throw ArgumentError.value(
+    encoding,
+    'encoding',
+    'must encode "\\n" as the single byte 0x0A and "\\r\\n" as 0x0D 0x0A',
+  );
+}
+
 const int _segmentingThreshold = 4096;
 
 final BigInt _maxLong = (BigInt.one << 63) - BigInt.one;
@@ -736,8 +758,13 @@ final class Buffer implements BufferedSource, BufferedSink {
   ///
   /// A line ends with `\n`, `\r\n`, or the end of the buffer. The line
   /// terminator is consumed and not included in the result.
+  ///
+  /// [encoding] must be ASCII-compatible: `\n` must encode to the single byte
+  /// `0x0A` and `\r\n` to `0x0D 0x0A`. UTF-8, ASCII, and Latin-1 qualify;
+  /// other encodings throw an [ArgumentError].
   @override
   String? readLine({convert.Encoding encoding = convert.utf8}) {
+    _checkLineEncoding(encoding);
     final newline = indexOf(0x0A);
     if (newline != -1) return _readLineAt(newline, encoding);
     if (_size == 0) return null;
@@ -751,12 +778,14 @@ final class Buffer implements BufferedSource, BufferedSink {
   /// newline is found.
   ///
   /// When [limit] is provided, the line content may contain at most [limit]
-  /// bytes before the terminator.
+  /// bytes before the terminator. [encoding] must be ASCII-compatible, as
+  /// described in [readLine].
   @override
   String readLineStrict({
     convert.Encoding encoding = convert.utf8,
     int? limit,
   }) {
+    _checkLineEncoding(encoding);
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
     final scanLength = limit == null ? null : limit + 1;
     final searchEnd = scanLength == null ? _size : _min(_size, scanLength);
@@ -1008,6 +1037,9 @@ final class Buffer implements BufferedSource, BufferedSink {
 
   /// Whether [byteCount] bytes at [offset] equal [bytes] starting at
   /// [bytesOffset].
+  ///
+  /// Returns `false` when either range is out of bounds, including an empty
+  /// range that starts past the end.
   @override
   bool rangeEquals(
     int offset,
@@ -1018,8 +1050,8 @@ final class Buffer implements BufferedSource, BufferedSink {
     final count = byteCount ?? bytes.length - bytesOffset;
     if (offset < 0 || bytesOffset < 0 || count < 0) return false;
     if (bytesOffset > bytes.length - count) return false;
-    if (count == 0) return true;
     if (offset > _size - count) return false;
+    if (count == 0) return true;
     var skip = offset;
     var segment = _head!;
     while (skip >= segment.limit - segment.pos) {

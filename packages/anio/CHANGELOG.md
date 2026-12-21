@@ -14,5 +14,9 @@
 - Added the `CloseGuard` mixin with `isClosed`, `checkOpen`, `beginClose`, `markClosed`, and `closeOnce` for sharing close-state bookkeeping in custom sources, sinks, and adapters; the state-changing helpers are annotated `@protected`.
 - Added incremental MD5, SHA-1, SHA-256, SHA-512, and HMAC hashing, plus convenience hash helpers on `ByteString` and `Buffer`.
 - Added `readFully`/`readFullyInto`, `ByteString.copyInto`, constant-time equality, lenient Base64/hex decoding, and debug `toString` formatting.
+- `rangeEquals` returns `false` for out-of-range arguments on `ByteString`, `Buffer`, and buffered sources, including empty ranges that start past the end.
+- `readLine`/`readLineStrict` accept ASCII-compatible `Encoding`s only and throw an `ArgumentError` for others.
+- `RealAsyncBufferedSource` and `RealAsyncBufferedSink` serialize overlapping calls; closing a buffered source does not wait for reads in progress.
+- `Sink.write` and `AsyncSink.write` leave every byte they do not accept in the source, so buffered sinks can retry failed writes.
 - Added buffered substring and byte-array helpers, `readAll`/`writeAll`/`writeFrom` segment batching, and `peek` support.
 - Time limits are handled with Dart's standard `Future.timeout` and `Stream.timeout` APIs; `EOFException` is provided for unexpected end of input.

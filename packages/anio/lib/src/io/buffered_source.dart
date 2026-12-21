@@ -74,10 +74,19 @@ abstract interface class BufferedSource implements Source {
   });
 
   /// Reads one line, or returns `null` at end of input.
+  ///
+  /// A line ends with `\n`, `\r\n`, or the end of input. [encoding] must be
+  /// ASCII-compatible: `\n` must encode to the single byte `0x0A` and `\r\n`
+  /// to `0x0D 0x0A`. UTF-8, ASCII, and Latin-1 qualify; other encodings throw
+  /// an [ArgumentError].
   String? readLine({convert.Encoding encoding = convert.utf8});
 
   /// Reads one line terminated by `\n`, throwing an [EOFException] when no
   /// terminator is found.
+  ///
+  /// When [limit] is provided, the line content may contain at most [limit]
+  /// bytes before the terminator. [encoding] must be ASCII-compatible, as
+  /// described in [readLine].
   String readLineStrict({
     convert.Encoding encoding = convert.utf8,
     int? limit,
@@ -103,6 +112,9 @@ abstract interface class BufferedSource implements Source {
 
   /// Whether [byteCount] bytes at [offset] equal [bytes] starting at
   /// [bytesOffset].
+  ///
+  /// Returns `false` when either range is out of bounds, including an empty
+  /// range that starts past the end.
   bool rangeEquals(
     int offset,
     ByteString bytes, {

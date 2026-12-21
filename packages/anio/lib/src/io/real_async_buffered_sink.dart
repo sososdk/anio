@@ -2,13 +2,17 @@ part of '../../anio.dart';
 
 /// An asynchronous [AsyncBufferedSink] that buffers writes in memory before
 /// forwarding complete segments to a delegate [AsyncSink].
+///
+/// Writes are serialized: overlapping calls run one at a time in the order they
+/// were made. If the delegate fails without consuming all bytes of a write, the
+/// remaining bytes are restored to the buffer so the write can be retried.
 final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
   /// Creates a buffered sink that forwards writes to [sink].
   RealAsyncBufferedSink(this._sink);
 
   final AsyncSink _sink;
   final Buffer _buffer = Buffer();
-  Future<void>? _pending;
+  final _OperationQueue _queue = _OperationQueue();
 
   @override
   Buffer get buffer => _buffer;
@@ -19,45 +23,8 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
     _buffer.write(out, out.size);
   }
 
-  Future<void> _schedule(Future<void> Function() action) {
-    final pending = _pending;
-    if (pending == null) {
-      final Future<void> result;
-      try {
-        result = action();
-      } catch (error, stackTrace) {
-        return Future<void>.error(error, stackTrace);
-      }
-      final completer = Completer<void>();
-      late final Future<void> tail;
-      tail = result.then(
-        (_) {
-          if (identical(_pending, tail)) _pending = null;
-          completer.complete();
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          if (identical(_pending, tail)) _pending = null;
-          completer.completeError(error, stackTrace);
-        },
-      );
-      _pending = tail;
-      return completer.future;
-    }
-    final completer = Completer<void>();
-    late final Future<void> tail;
-    tail = pending.then((_) async {
-      try {
-        await action();
-        completer.complete();
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
-      } finally {
-        if (identical(_pending, tail)) _pending = null;
-      }
-    });
-    _pending = tail;
-    return completer.future;
-  }
+  Future<void> _schedule(Future<void> Function() action) =>
+      _queue.schedule(action);
 
   Future<void> _emitNow() async {
     final count = _buffer.size;
@@ -206,18 +173,8 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
     return _scheduleResult(() => _writeAllNow(source));
   }
 
-  Future<T> _scheduleResult<T>(Future<T> Function() action) {
-    final completer = Completer<T>();
-    _schedule(() async {
-      final result = await action();
-      completer.complete(result);
-    }).catchError((Object error, StackTrace stackTrace) {
-      if (!completer.isCompleted) {
-        completer.completeError(error, stackTrace);
-      }
-    });
-    return completer.future;
-  }
+  Future<T> _scheduleResult<T>(Future<T> Function() action) =>
+      _queue.scheduleResult(action);
 
   Future<int> _writeAllNow(AsyncSource source) async {
     var total = 0;

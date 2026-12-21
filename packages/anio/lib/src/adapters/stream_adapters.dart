@@ -2,10 +2,13 @@ part of '../../anio.dart';
 
 final class _StreamSource with CloseGuard implements AsyncSource {
   _StreamSource(Stream<List<int>> stream)
-      : _iterator = StreamIterator<List<int>>(stream);
+      : _iterator = StreamIterator<List<int>>(stream) {
+    _closeSignal.future.then((_) => _wakePendingRead());
+  }
 
   final StreamIterator<List<int>> _iterator;
-  final Completer<bool> _closeSignal = Completer<bool>();
+  final Completer<void> _closeSignal = Completer<void>();
+  Completer<bool>? _pendingRead;
   List<int>? _current;
   int _offset = 0;
   bool _done = false;
@@ -46,17 +49,44 @@ final class _StreamSource with CloseGuard implements AsyncSource {
     }
   }
 
+  /// Waits for the next chunk, or for [close] when it is called first.
   Future<bool> _next() {
-    final move = _iterator.moveNext();
-    move.ignore();
-    return Future.any<bool>([move, _closeSignal.future]);
+    final completer = Completer<bool>();
+    _pendingRead = completer;
+    _iterator.moveNext().then(
+          (hasNext) => _settleRead(completer, hasNext),
+          onError: (Object error, StackTrace stackTrace) =>
+              _settleRead(completer, false, error, stackTrace),
+        );
+    return completer.future;
+  }
+
+  void _settleRead(
+    Completer<bool> completer,
+    bool hasNext, [
+    Object? error,
+    StackTrace? stackTrace,
+  ]) {
+    if (identical(_pendingRead, completer)) _pendingRead = null;
+    if (completer.isCompleted) return;
+    if (error != null) {
+      completer.completeError(error, stackTrace ?? StackTrace.current);
+    } else {
+      completer.complete(hasNext);
+    }
+  }
+
+  /// Completes a pending read with `false` so that it stops waiting for data.
+  void _wakePendingRead() {
+    final pending = _pendingRead;
+    if (pending != null && !pending.isCompleted) pending.complete(false);
   }
 
   @override
   Future<void> close() => closeOnce(_closeStream);
 
   Future<void> _closeStream() async {
-    if (!_closeSignal.isCompleted) _closeSignal.complete(false);
+    if (!_closeSignal.isCompleted) _closeSignal.complete();
     _current = null;
     _offset = 0;
     await _iterator.cancel();
@@ -75,8 +105,16 @@ final class _StreamSinkAdapter with CloseGuard implements AsyncSink {
       throw RangeError.range(byteCount, 0, source.size, 'byteCount');
     }
     if (byteCount == 0) return;
-    final bytes = source.readByteArray(byteCount: byteCount);
+    // Copy the bytes first so that a rejected write leaves [source] intact.
+    final bytes = Uint8List(byteCount);
+    var out = 0;
+    source._forEachRange(0, byteCount, (data, start, end) {
+      final length = end - start;
+      bytes.setRange(out, out + length, data, start);
+      out += length;
+    });
     _sink.add(bytes);
+    source.skip(byteCount);
   }
 
   @override

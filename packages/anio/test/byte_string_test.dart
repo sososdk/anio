@@ -332,6 +332,18 @@ void main() {
           "[size=517 text=Um, I'll tell you the problem with the scientific power that you…]");
     });
 
+    test('debug toString truncates long text by code points', () {
+      expect(ByteString.encodeUtf8('a' * 64).toString(), '[text=${'a' * 64}]');
+      expect(ByteString.encodeUtf8('a' * 100000).toString(),
+          '[size=100000 text=${'a' * 64}…]');
+      expect(ByteString.encodeUtf8('é' * 100).toString(),
+          '[size=200 text=${'é' * 64}…]');
+      expect(ByteString.encodeUtf8('😀' * 100).toString(),
+          '[size=400 text=${'😀' * 64}…]');
+      expect((Buffer()..writeString('b' * 100000)).toString(),
+          '[size=100000 text=${'b' * 64}…]');
+    });
+
     test('debug toString escapes newlines and backslashes', () {
       expect(ByteString.encodeUtf8('a\r\nb\nc\rd\\e').toString(),
           '[text=a\\r\\nb\\nc\\rd\\\\e]');

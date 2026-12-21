@@ -76,41 +76,49 @@ bool _isIsoControl(int codePoint) =>
   return (codePoint, index + byteCount);
 }
 
-int _codePointIndexToCharIndex(ByteString bytes, int codePointCount) {
+/// Returns the UTF-16 length and byte length of the first [codePointCount]
+/// code points of [bytes], or `null` when [bytes] does not start with
+/// printable text.
+(int charIndex, int byteIndex)? _textPrefix(
+  ByteString bytes,
+  int codePointCount,
+) {
   var index = 0;
   var seen = 0;
   var charCount = 0;
   while (index < bytes.length) {
-    if (seen == codePointCount) return charCount;
+    if (seen == codePointCount) return (charCount, index);
     final (codePoint, nextIndex) = _decodeCodePointAt(bytes, index);
     seen++;
     if ((codePoint != 0x0A && codePoint != 0x0D && _isIsoControl(codePoint)) ||
         codePoint == 0xFFFD) {
-      return -1;
+      return null;
     }
     charCount += codePoint < 0x10000 ? 1 : 2;
     index = nextIndex;
   }
-  return charCount;
+  return (charCount, index);
 }
 
 String _debugString(ByteString bytes, int totalLength) {
   if (totalLength == 0) return '[size=0]';
-  final charIndex = _codePointIndexToCharIndex(bytes, 64);
-  if (charIndex == -1) {
+  final prefix = _textPrefix(bytes, 64);
+  if (prefix == null) {
     if (totalLength <= 64) {
       return '[hex=${bytes.hex()}]';
     }
     return '[size=$totalLength hex=${bytes.substring(0, 64).hex()}…]';
   }
-  final text = bytes.utf8();
+  // Decode only the text that is shown instead of the whole string.
+  final (charIndex, byteIndex) = prefix;
+  final text = bytes.substring(0, byteIndex).utf8();
   final end = _min(charIndex, text.length);
   final safeText = text
       .substring(0, end)
       .replaceAll('\\', '\\\\')
       .replaceAll('\n', '\\n')
       .replaceAll('\r', '\\r');
-  if (charIndex < text.length) {
+  if (byteIndex < bytes.length) {
     return '[size=$totalLength text=$safeText…]';
   }
   return '[text=$safeText]';

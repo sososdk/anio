@@ -251,6 +251,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
 
   @override
   String? readLine({convert.Encoding encoding = convert.utf8}) {
+    _checkLineEncoding(encoding);
     checkOpen();
     while (true) {
       final newline = _buffer.indexOf(0x0A);
@@ -268,6 +269,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
     convert.Encoding encoding = convert.utf8,
     int? limit,
   }) {
+    _checkLineEncoding(encoding);
     checkOpen();
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
     final scanLength = limit == null ? null : limit + 1;
@@ -445,7 +447,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
     final count = byteCount ?? bytes.length - bytesOffset;
     if (count < 0 || offset < 0 || bytesOffset < 0) return false;
     if (bytesOffset + count > bytes.length) return false;
-    if (count == 0) return true;
+    if (count == 0) return offset <= _buffer.size;
     return indexOfBytes(
           bytes.substring(bytesOffset, bytesOffset + count),
           fromIndex: offset,

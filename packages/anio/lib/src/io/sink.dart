@@ -3,6 +3,10 @@ part of '../../anio.dart';
 /// A destination for bytes that accepts data synchronously.
 abstract interface class Sink {
   /// Writes [byteCount] bytes from [source] to this sink and consumes them.
+  ///
+  /// Implementations consume bytes from [source] only as they accept them. If
+  /// the write fails and throws, every byte that was not accepted is left in
+  /// [source], so buffered sinks can retry the write.
   void write(Buffer source, int byteCount);
 
   /// Flushes any buffered data to the underlying destination.

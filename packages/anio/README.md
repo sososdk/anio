@@ -22,7 +22,8 @@ writes, stream adapters, and incremental hashing.
   `flush`, or `close` to write any remaining partial segment.
 - **String helpers** — `readString`/`writeString` accept an optional
   `Encoding` (UTF-8 by default); `readLine` and `readLineStrict` also accept an
-  `Encoding`; UTF-8 code point helpers remain available.
+  ASCII-compatible `Encoding` such as UTF-8, ASCII, or Latin-1; UTF-8 code
+  point helpers remain available.
 - **Adapters and wrappers** — `Stream<List<int>>` and `StreamSink<List<int>>`
   adapters, synchronous and asynchronous forwarding/hashing wrappers, and
   blackhole sinks.
@@ -162,6 +163,11 @@ buffer contains a complete 8 KiB segment, the buffered sink writes complete
 segments to the underlying sink automatically. On the asynchronous interface,
 the returned `Future<void>` completes after those required writes finish.
 
+`RealAsyncBufferedSource` and `RealAsyncBufferedSink` run overlapping calls one
+at a time, in the order they were made. If the delegate sink of a buffered sink
+fails without consuming all bytes of a write, the buffered sink restores the
+remaining bytes so the write can be retried.
+
 ### Time limits
 
 Timeouts are handled by Dart's standard APIs at the call site:
@@ -258,6 +264,15 @@ outside the mixing class.
   `flush()` as a state check only.
 - `HashingSource.hash` and `HashingSink.hash` return the hash of bytes processed
   so far and reset the hash state; they are not idempotent.
+- `readLine` and `readLineStrict` look for `\n` and `\r\n` as single bytes.
+  They throw an `ArgumentError` for encodings that encode these differently,
+  such as UTF-16.
+- Read from the raw `AsyncSource` returned by `Stream.asSource()` one call at
+  a time. Use `.buffer()` when calls may overlap; the buffered source runs them
+  in order.
+- `Sink.write` and `AsyncSink.write` implementations consume bytes from the
+  source only as they accept them, so a failed write leaves the unaccepted
+  bytes in the source.
 - File system access, sockets, and compression are not part of this release.
 
 ## Development

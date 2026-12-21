@@ -46,6 +46,40 @@ final class _DelayedCloseAsyncSource implements AsyncSource {
   Future<void> close() => closeGate.future;
 }
 
+/// A minimal UTF-16LE codec whose newline is two bytes wide.
+final class _Utf16LeEncoding extends Encoding {
+  @override
+  String get name => 'utf-16le-test';
+
+  @override
+  Converter<String, List<int>> get encoder => const _Utf16LeEncoder();
+
+  @override
+  Converter<List<int>, String> get decoder => const _Utf16LeDecoder();
+}
+
+final class _Utf16LeEncoder extends Converter<String, List<int>> {
+  const _Utf16LeEncoder();
+
+  @override
+  Uint8List convert(String input) => Uint8List.fromList([
+        for (final unit in input.codeUnits) ...[
+          unit & 0xFF,
+          (unit >> 8) & 0xFF,
+        ],
+      ]);
+}
+
+final class _Utf16LeDecoder extends Converter<List<int>, String> {
+  const _Utf16LeDecoder();
+
+  @override
+  String convert(List<int> bytes) => String.fromCharCodes([
+        for (var i = 0; i + 1 < bytes.length; i += 2)
+          bytes[i] | (bytes[i + 1] << 8),
+      ]);
+}
+
 final class _SyncSink implements Sink {
   final Buffer data = Buffer();
   int flushCount = 0;
@@ -178,15 +212,61 @@ void main() {
       expect(buffer.readLineStrict(encoding: latin1, limit: 1), 'è');
     });
 
-    test('empty rangeEquals accepts offsets beyond the end', () {
+    test('empty rangeEquals rejects offsets beyond the end', () {
+      expect(Buffer().rangeEquals(0, ByteString.empty, byteCount: 0), isTrue);
       expect(
         Buffer().rangeEquals(10, ByteString.empty, byteCount: 0),
+        isFalse,
+      );
+      final buffer = Buffer()..writeString('abc');
+      expect(buffer.rangeEquals(3, ByteString.empty, byteCount: 0), isTrue);
+      expect(buffer.rangeEquals(4, ByteString.empty, byteCount: 0), isFalse);
+      expect(
+        ByteString.encodeUtf8('abc').rangeEquals(3, ByteString.empty, 0, 0),
         isTrue,
       );
+      expect(
+        ByteString.encodeUtf8('abc').rangeEquals(4, ByteString.empty, 0, 0),
+        isFalse,
+      );
       final source = _SyncSource(Buffer()).buffer();
+      expect(source.rangeEquals(0, ByteString.empty, byteCount: 0), isTrue);
       expect(
         source.rangeEquals(10, ByteString.empty, byteCount: 0),
-        isTrue,
+        isFalse,
+      );
+    });
+
+    test('line reads reject encodings without a single-byte newline', () async {
+      final encoding = _Utf16LeEncoding();
+      Uint8List bytes(String text) => Uint8List.fromList(encoding.encode(text));
+      expect(bytes('\n'), [0x0A, 0x00]);
+      final data = Buffer()..writeBytes(bytes('a\nb\n'));
+      expect(() => data.readLine(encoding: encoding), throwsArgumentError);
+      expect(
+        () => data.readLineStrict(encoding: encoding),
+        throwsArgumentError,
+      );
+      expect(data.size, 8);
+      expect(data.readString(encoding: encoding), 'a\nb\n');
+
+      final source =
+          _SyncSource(Buffer()..writeBytes(bytes('a\nb\n'))).buffer();
+      expect(() => source.readLine(encoding: encoding), throwsArgumentError);
+      expect(
+        () => source.readLineStrict(encoding: encoding),
+        throwsArgumentError,
+      );
+
+      final asyncSource =
+          _AsyncSource(Buffer()..writeBytes(bytes('a\nb\n'))).buffer();
+      await expectLater(
+        asyncSource.readLine(encoding: encoding),
+        throwsArgumentError,
+      );
+      await expectLater(
+        asyncSource.readLineStrict(encoding: encoding),
+        throwsArgumentError,
       );
     });
   });
@@ -309,11 +389,15 @@ void main() {
       expect(sink.data.readString(), 'abc');
     });
 
-    test('empty rangeEquals accepts offsets beyond the end', () async {
+    test('empty rangeEquals rejects offsets beyond the end', () async {
       final source = _AsyncSource(Buffer()).buffer();
       expect(
-        await source.rangeEquals(10, ByteString.empty, byteCount: 0),
+        await source.rangeEquals(0, ByteString.empty, byteCount: 0),
         isTrue,
+      );
+      expect(
+        await source.rangeEquals(10, ByteString.empty, byteCount: 0),
+        isFalse,
       );
     });
 

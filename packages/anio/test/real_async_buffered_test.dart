@@ -129,6 +129,35 @@ void main() {
           buffered.readByteString(byteCount: 10), throwsStateError);
     });
 
+    test('overlapping reads are serialized', () async {
+      final controller = StreamController<List<int>>();
+      final source = controller.stream.asSource().buffer();
+      final first = source.readByte();
+      final second = source.readByte();
+      final third = source.readLine();
+      final fourth = source.readByte();
+      controller.add([1, 2]);
+      controller.add('3\n4'.codeUnits);
+      expect(await first, 1);
+      expect(await second, 2);
+      expect(await third, '3');
+      expect(await fourth, '4'.codeUnitAt(0));
+      await source.close();
+      await controller.close();
+    });
+
+    test('reads queued behind a pending read fail after close', () async {
+      final controller = StreamController<List<int>>();
+      final source = controller.stream.asSource().buffer();
+      final first = source.readByte();
+      final second = source.readByte();
+      await Future<void>.delayed(Duration.zero);
+      await source.close();
+      await expectLater(first, throwsA(isA<EOFException>()));
+      await expectLater(second, throwsStateError);
+      await controller.close();
+    });
+
     test('readAll reads one segment at a time', () async {
       final data = Buffer()
         ..writeString('a' * 8192)

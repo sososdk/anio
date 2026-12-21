@@ -2,6 +2,11 @@ part of '../../anio.dart';
 
 /// An asynchronous [AsyncBufferedSource] that buffers reads from a delegate
 /// [AsyncSource].
+///
+/// Reads are serialized: overlapping calls run one at a time in the order they
+/// were made, and each read sees the buffer state left by the reads before it.
+/// [close] does not wait for reads that are still running; reads that have not
+/// started when the source is closed fail with a [StateError].
 final class RealAsyncBufferedSource
     with CloseGuard
     implements AsyncBufferedSource {
@@ -10,9 +15,18 @@ final class RealAsyncBufferedSource
 
   final AsyncSource _source;
   final Buffer _buffer = Buffer();
+  final _OperationQueue _queue = _OperationQueue();
 
   @override
   Buffer get buffer => _buffer;
+
+  /// Queues [action] after earlier reads and runs it while this source is
+  /// still open.
+  Future<T> _queueRead<T>(Future<T> Function() action) =>
+      _queue.scheduleResult(() {
+        checkOpen();
+        return action();
+      });
 
   Future<int> _readFromSource() async {
     final readCount = await _source.read(_buffer, Segment.size);
@@ -20,62 +34,81 @@ final class RealAsyncBufferedSource
     return readCount;
   }
 
-  Future<void> _drain() async {
+  Future<void> _drainNow() async {
     while (await _readFromSource() != -1) {}
   }
 
-  @override
-  Future<int> read(Buffer sink, int byteCount) async {
-    RangeError.checkNotNegative(byteCount, 'byteCount');
-    checkOpen();
-    if (_buffer.isEmpty) {
-      if (byteCount == 0) return 0;
-      final readCount = await _readFromSource();
-      if (readCount == -1) return -1;
-    }
-    final toRead = _min(byteCount, _buffer.size);
-    if (toRead == 0) return 0;
-    return _buffer.read(sink, toRead);
-  }
-
-  @override
-  Future<bool> exhausted() async {
-    checkOpen();
-    if (_buffer.isNotEmpty) return false;
-    return await _readFromSource() == -1;
-  }
-
-  @override
-  Future<bool> request(int byteCount) async {
-    RangeError.checkNotNegative(byteCount, 'byteCount');
-    checkOpen();
+  Future<bool> _requestNow(int byteCount) async {
     while (_buffer.size < byteCount) {
       if (await _readFromSource() == -1) return false;
     }
     return true;
   }
 
+  Future<void> _requireNow(int byteCount) async {
+    if (!await _requestNow(byteCount)) throw const EOFException();
+  }
+
+  @override
+  Future<int> read(Buffer sink, int byteCount) async {
+    RangeError.checkNotNegative(byteCount, 'byteCount');
+    checkOpen();
+    return _queueRead(() async {
+      if (_buffer.isEmpty) {
+        if (byteCount == 0) return 0;
+        final readCount = await _readFromSource();
+        if (readCount == -1) return -1;
+      }
+      final toRead = _min(byteCount, _buffer.size);
+      if (toRead == 0) return 0;
+      return _buffer.read(sink, toRead);
+    });
+  }
+
+  @override
+  Future<bool> exhausted() async {
+    checkOpen();
+    return _queueRead(() async {
+      if (_buffer.isNotEmpty) return false;
+      return await _readFromSource() == -1;
+    });
+  }
+
+  @override
+  Future<bool> request(int byteCount) async {
+    RangeError.checkNotNegative(byteCount, 'byteCount');
+    checkOpen();
+    return _queueRead(() => _requestNow(byteCount));
+  }
+
   @override
   Future<void> require(int byteCount) async {
-    if (!await request(byteCount)) throw const EOFException();
+    RangeError.checkNotNegative(byteCount, 'byteCount');
+    checkOpen();
+    return _queueRead(() => _requireNow(byteCount));
   }
 
   @override
   Future<int> readByte() async {
-    await require(1);
-    return _buffer.readByte();
+    checkOpen();
+    return _queueRead(() async {
+      await _requireNow(1);
+      return _buffer.readByte();
+    });
   }
 
   @override
   Future<Uint8List> readByteArray({int? byteCount}) async {
     checkOpen();
-    if (byteCount == null) {
-      await _drain();
-      return _buffer.readByteArray();
-    }
-    RangeError.checkNotNegative(byteCount, 'byteCount');
-    await require(byteCount);
-    return _buffer.readByteArray(byteCount: byteCount);
+    if (byteCount != null) RangeError.checkNotNegative(byteCount, 'byteCount');
+    return _queueRead(() async {
+      if (byteCount == null) {
+        await _drainNow();
+        return _buffer.readByteArray();
+      }
+      await _requireNow(byteCount);
+      return _buffer.readByteArray(byteCount: byteCount);
+    });
   }
 
   @override
@@ -87,72 +120,82 @@ final class RealAsyncBufferedSource
     final count = byteCount ?? sink.length - offset;
     RangeError.checkValidRange(offset, offset + count, sink.length);
     checkOpen();
-    if (_buffer.isEmpty) {
-      if (count == 0) return 0;
-      final readCount = await _readFromSource();
-      if (readCount == -1) return -1;
-    }
-    final toRead = _min(count, _buffer.size);
-    if (toRead == 0) return 0;
-    return _buffer.readInto(sink, offset: offset, byteCount: toRead);
+    return _queueRead(() async {
+      if (_buffer.isEmpty) {
+        if (count == 0) return 0;
+        final readCount = await _readFromSource();
+        if (readCount == -1) return -1;
+      }
+      final toRead = _min(count, _buffer.size);
+      if (toRead == 0) return 0;
+      return _buffer.readInto(sink, offset: offset, byteCount: toRead);
+    });
   }
 
   @override
   Future<ByteString> readByteString({int? byteCount}) async {
     checkOpen();
-    if (byteCount == null) {
-      await _drain();
-      return _buffer.readByteString();
-    }
-    RangeError.checkNotNegative(byteCount, 'byteCount');
-    await require(byteCount);
-    return _buffer.readByteString(byteCount: byteCount);
+    if (byteCount != null) RangeError.checkNotNegative(byteCount, 'byteCount');
+    return _queueRead(() async {
+      if (byteCount == null) {
+        await _drainNow();
+        return _buffer.readByteString();
+      }
+      await _requireNow(byteCount);
+      return _buffer.readByteString(byteCount: byteCount);
+    });
   }
 
   @override
   Future<int> readAll(AsyncSink sink) async {
     checkOpen();
-    var total = 0;
-    while (true) {
-      final readCount = await _readFromSource();
-      if (readCount == -1) break;
-      final emitByteCount = _buffer.completeSegmentByteCount();
-      if (emitByteCount > 0) {
-        total += emitByteCount;
-        await sink.write(_buffer, emitByteCount);
+    return _queueRead(() async {
+      var total = 0;
+      while (true) {
+        final readCount = await _readFromSource();
+        if (readCount == -1) break;
+        final emitByteCount = _buffer.completeSegmentByteCount();
+        if (emitByteCount > 0) {
+          total += emitByteCount;
+          await sink.write(_buffer, emitByteCount);
+        }
       }
-    }
-    final remaining = _buffer.size;
-    if (remaining > 0) {
-      total += remaining;
-      await sink.write(_buffer, remaining);
-    }
-    return total;
+      final remaining = _buffer.size;
+      if (remaining > 0) {
+        total += remaining;
+        await sink.write(_buffer, remaining);
+      }
+      return total;
+    });
   }
 
   @override
   Future<void> readFully(Buffer sink, int byteCount) async {
     RangeError.checkNotNegative(byteCount, 'byteCount');
     checkOpen();
-    try {
-      await require(byteCount);
-      sink.write(_buffer, byteCount);
-    } on EOFException {
-      if (_buffer.isNotEmpty) sink.write(_buffer, _buffer.size);
-      rethrow;
-    }
+    return _queueRead(() async {
+      try {
+        await _requireNow(byteCount);
+        sink.write(_buffer, byteCount);
+      } on EOFException {
+        if (_buffer.isNotEmpty) sink.write(_buffer, _buffer.size);
+        rethrow;
+      }
+    });
   }
 
   @override
   Future<void> readFullyInto(Uint8List sink) async {
     checkOpen();
-    try {
-      await require(sink.length);
-      _drainInto(sink, sink.length);
-    } on EOFException {
-      _drainInto(sink, _min(_buffer.size, sink.length));
-      rethrow;
-    }
+    return _queueRead(() async {
+      try {
+        await _requireNow(sink.length);
+        _drainInto(sink, sink.length);
+      } on EOFException {
+        _drainInto(sink, _min(_buffer.size, sink.length));
+        rethrow;
+      }
+    });
   }
 
   void _drainInto(Uint8List sink, int byteCount) {
@@ -170,62 +213,77 @@ final class RealAsyncBufferedSource
 
   @override
   Future<int> readShort({Endian endian = Endian.big}) async {
-    await require(2);
-    return _buffer.readShort(endian: endian);
+    checkOpen();
+    return _queueRead(() async {
+      await _requireNow(2);
+      return _buffer.readShort(endian: endian);
+    });
   }
 
   @override
   Future<int> readInt({Endian endian = Endian.big}) async {
-    await require(4);
-    return _buffer.readInt(endian: endian);
+    checkOpen();
+    return _queueRead(() async {
+      await _requireNow(4);
+      return _buffer.readInt(endian: endian);
+    });
   }
 
   @override
   Future<int> readLong({Endian endian = Endian.big}) async {
-    await require(8);
-    return _buffer.readLong(endian: endian);
+    checkOpen();
+    return _queueRead(() async {
+      await _requireNow(8);
+      return _buffer.readLong(endian: endian);
+    });
   }
 
   @override
   Future<int> readDecimalLong() async {
-    await require(1);
-    var position = 0;
-    while (true) {
-      if (!await request(position + 1)) break;
-      final byte = _buffer._byteAt(position);
-      final isDigit = byte >= 0x30 && byte <= 0x39;
-      if (!isDigit && (position != 0 || byte != 0x2D)) {
-        if (position == 0) {
-          throw FormatException(
-            "Expected a digit or '-' but was 0x${byte.toRadixString(16)}",
-          );
+    checkOpen();
+    return _queueRead(() async {
+      await _requireNow(1);
+      var position = 0;
+      while (true) {
+        if (!await _requestNow(position + 1)) break;
+        final byte = _buffer._byteAt(position);
+        final isDigit = byte >= 0x30 && byte <= 0x39;
+        if (!isDigit && (position != 0 || byte != 0x2D)) {
+          if (position == 0) {
+            throw FormatException(
+              "Expected a digit or '-' but was 0x${byte.toRadixString(16)}",
+            );
+          }
+          break;
         }
-        break;
+        position++;
       }
-      position++;
-    }
-    return _buffer.readDecimalLong();
+      return _buffer.readDecimalLong();
+    });
   }
 
   @override
   Future<int> readHexadecimalUnsignedLong() async {
-    await require(1);
-    var position = 0;
-    while (true) {
-      if (!await request(position + 1)) break;
-      final byte = _buffer._byteAt(position);
-      if (_hexValue(byte) == -1) {
-        if (position == 0) {
-          throw FormatException(
-            'Expected leading [0-9a-fA-F] character but was '
-            '0x${byte.toRadixString(16)}',
-          );
+    checkOpen();
+    return _queueRead(() async {
+      await _requireNow(1);
+      var position = 0;
+      while (true) {
+        if (!await _requestNow(position + 1)) break;
+        final byte = _buffer._byteAt(position);
+        if (_hexValue(byte) == -1) {
+          if (position == 0) {
+            throw FormatException(
+              'Expected leading [0-9a-fA-F] character but was '
+              '0x${byte.toRadixString(16)}',
+            );
+          }
+          break;
         }
-        break;
+        position++;
       }
-      position++;
-    }
-    return _buffer.readHexadecimalUnsignedLong();
+      return _buffer.readHexadecimalUnsignedLong();
+    });
   }
 
   String _decodeString(convert.Encoding encoding, [int? byteCount]) {
@@ -243,27 +301,32 @@ final class RealAsyncBufferedSource
     int? byteCount,
   }) async {
     checkOpen();
-    if (byteCount == null) {
-      await _drain();
-      return _decodeString(encoding);
-    }
-    RangeError.checkNotNegative(byteCount, 'byteCount');
-    await require(byteCount);
-    return _decodeString(encoding, byteCount);
+    if (byteCount != null) RangeError.checkNotNegative(byteCount, 'byteCount');
+    return _queueRead(() async {
+      if (byteCount == null) {
+        await _drainNow();
+        return _decodeString(encoding);
+      }
+      await _requireNow(byteCount);
+      return _decodeString(encoding, byteCount);
+    });
   }
 
   @override
   Future<String?> readLine({convert.Encoding encoding = convert.utf8}) async {
+    _checkLineEncoding(encoding);
     checkOpen();
-    while (true) {
-      final newline = _buffer.indexOf(0x0A);
-      if (newline != -1) return _consumeLine(newline, encoding);
-      final result = await _readFromSource();
-      if (result == -1) {
-        if (_buffer.isNotEmpty) return _decodeString(encoding);
-        return null;
+    return _queueRead<String?>(() async {
+      while (true) {
+        final newline = _buffer.indexOf(0x0A);
+        if (newline != -1) return _consumeLine(newline, encoding);
+        final result = await _readFromSource();
+        if (result == -1) {
+          if (_buffer.isNotEmpty) return _decodeString(encoding);
+          return null;
+        }
       }
-    }
+    });
   }
 
   @override
@@ -271,29 +334,32 @@ final class RealAsyncBufferedSource
     convert.Encoding encoding = convert.utf8,
     int? limit,
   }) async {
-    checkOpen();
+    _checkLineEncoding(encoding);
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
-    final scanLength = limit == null ? null : limit + 1;
-    while (true) {
-      final searchEnd =
-          scanLength == null ? _buffer.size : _min(_buffer.size, scanLength);
-      final newline = _buffer.indexOf(0x0A, fromIndex: 0, toIndex: searchEnd);
-      if (newline != -1) return _consumeLine(newline, encoding);
-      if (scanLength != null) {
-        if (_buffer.size >= scanLength) {
-          if (await request(scanLength + 1) &&
-              _buffer._byteAt(limit!) == 0x0D &&
-              _buffer._byteAt(scanLength) == 0x0A) {
-            return _consumeLine(scanLength, encoding);
+    checkOpen();
+    return _queueRead(() async {
+      final scanLength = limit == null ? null : limit + 1;
+      while (true) {
+        final searchEnd =
+            scanLength == null ? _buffer.size : _min(_buffer.size, scanLength);
+        final newline = _buffer.indexOf(0x0A, fromIndex: 0, toIndex: searchEnd);
+        if (newline != -1) return _consumeLine(newline, encoding);
+        if (scanLength != null) {
+          if (_buffer.size >= scanLength) {
+            if (await _requestNow(scanLength + 1) &&
+                _buffer._byteAt(limit!) == 0x0D &&
+                _buffer._byteAt(scanLength) == 0x0A) {
+              return _consumeLine(scanLength, encoding);
+            }
+            _throwLineNotFound(limit);
           }
-          _throwLineNotFound(limit);
+          if (!await _requestNow(scanLength)) _throwLineNotFound(limit);
+        } else {
+          final before = _buffer.size;
+          if (!await _requestNow(before + 1)) _throwLineNotFound(null);
         }
-        if (!await request(scanLength)) _throwLineNotFound(limit);
-      } else {
-        final before = _buffer.size;
-        if (!await request(before + 1)) _throwLineNotFound(null);
       }
-    }
+    });
   }
 
   String _consumeLine(int newline, convert.Encoding encoding) {
@@ -317,34 +383,39 @@ final class RealAsyncBufferedSource
 
   @override
   Future<int> readUtf8CodePoint() async {
-    await require(1);
-    final b0 = _buffer._byteAt(0);
-    var needed = 1;
-    if (b0 & 0xE0 == 0xC0) {
-      needed = 2;
-    } else if (b0 & 0xF0 == 0xE0) {
-      needed = 3;
-    } else if (b0 & 0xF8 == 0xF0) {
-      needed = 4;
-    }
-    await require(needed);
-    return _buffer.readUtf8CodePoint();
+    checkOpen();
+    return _queueRead(() async {
+      await _requireNow(1);
+      final b0 = _buffer._byteAt(0);
+      var needed = 1;
+      if (b0 & 0xE0 == 0xC0) {
+        needed = 2;
+      } else if (b0 & 0xF0 == 0xE0) {
+        needed = 3;
+      } else if (b0 & 0xF8 == 0xF0) {
+        needed = 4;
+      }
+      await _requireNow(needed);
+      return _buffer.readUtf8CodePoint();
+    });
   }
 
   @override
   Future<void> skip(int byteCount) async {
     RangeError.checkNotNegative(byteCount, 'byteCount');
     checkOpen();
-    var remaining = byteCount;
-    while (remaining > 0) {
-      if (_buffer.isEmpty) {
-        final result = await _readFromSource();
-        if (result == -1) throw const EOFException();
+    return _queueRead(() async {
+      var remaining = byteCount;
+      while (remaining > 0) {
+        if (_buffer.isEmpty) {
+          final result = await _readFromSource();
+          if (result == -1) throw const EOFException();
+        }
+        final toSkip = _min(remaining, _buffer.size);
+        _buffer.skip(toSkip);
+        remaining -= toSkip;
       }
-      final toSkip = _min(remaining, _buffer.size);
-      _buffer.skip(toSkip);
-      remaining -= toSkip;
-    }
+    });
   }
 
   @override
@@ -357,17 +428,19 @@ final class RealAsyncBufferedSource
       }
     }
     checkOpen();
-    while (toIndex == null || fromIndex < toIndex) {
-      final result =
-          _buffer.indexOf(byte, fromIndex: fromIndex, toIndex: toIndex);
-      if (result != -1) return result;
-      final lastBufferSize = _buffer.size;
-      if (toIndex != null && lastBufferSize >= toIndex) return -1;
-      final read = await _readFromSource();
-      if (read == -1) return -1;
-      fromIndex = _max(fromIndex, lastBufferSize);
-    }
-    return -1;
+    return _queueRead(() async {
+      while (toIndex == null || fromIndex < toIndex) {
+        final result =
+            _buffer.indexOf(byte, fromIndex: fromIndex, toIndex: toIndex);
+        if (result != -1) return result;
+        final lastBufferSize = _buffer.size;
+        if (toIndex != null && lastBufferSize >= toIndex) return -1;
+        final read = await _readFromSource();
+        if (read == -1) return -1;
+        fromIndex = _max(fromIndex, lastBufferSize);
+      }
+      return -1;
+    });
   }
 
   @override
@@ -385,6 +458,14 @@ final class RealAsyncBufferedSource
     }
     checkOpen();
     if (bytes.isEmpty) throw ArgumentError('byteCount == 0');
+    return _queueRead(() => _indexOfBytesNow(bytes, fromIndex, toIndex));
+  }
+
+  Future<int> _indexOfBytesNow(
+    ByteString bytes,
+    int fromIndex,
+    int? toIndex,
+  ) async {
     var from = fromIndex;
     while (true) {
       final result =
@@ -426,15 +507,18 @@ final class RealAsyncBufferedSource
   }) async {
     RangeError.checkNotNegative(fromIndex, 'fromIndex');
     checkOpen();
-    if (targetBytes.isEmpty) return -1;
-    while (true) {
-      final result = _buffer.indexOfElement(targetBytes, fromIndex: fromIndex);
-      if (result != -1) return result;
-      final lastSize = _buffer.size;
-      final read = await _readFromSource();
-      if (read == -1) return -1;
-      fromIndex = _max(fromIndex, lastSize);
-    }
+    return _queueRead(() async {
+      if (targetBytes.isEmpty) return -1;
+      while (true) {
+        final result =
+            _buffer.indexOfElement(targetBytes, fromIndex: fromIndex);
+        if (result != -1) return result;
+        final lastSize = _buffer.size;
+        final read = await _readFromSource();
+        if (read == -1) return -1;
+        fromIndex = _max(fromIndex, lastSize);
+      }
+    });
   }
 
   @override
@@ -445,16 +529,18 @@ final class RealAsyncBufferedSource
     int? byteCount,
   }) async {
     checkOpen();
-    final count = byteCount ?? bytes.length - bytesOffset;
-    if (count < 0 || offset < 0 || bytesOffset < 0) return false;
-    if (bytesOffset + count > bytes.length) return false;
-    if (count == 0) return true;
-    return await indexOfBytes(
-          bytes.substring(bytesOffset, bytesOffset + count),
-          fromIndex: offset,
-          toIndex: offset + 1,
-        ) !=
-        -1;
+    return _queueRead(() async {
+      final count = byteCount ?? bytes.length - bytesOffset;
+      if (count < 0 || offset < 0 || bytesOffset < 0) return false;
+      if (bytesOffset + count > bytes.length) return false;
+      if (count == 0) return offset <= _buffer.size;
+      return await _indexOfBytesNow(
+            bytes.substring(bytesOffset, bytesOffset + count),
+            offset,
+            offset + 1,
+          ) !=
+          -1;
+    });
   }
 
   @override

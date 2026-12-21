@@ -229,6 +229,56 @@ void main() {
         throwsStateError,
       );
     });
+
+    test('asSink write leaves source intact when the stream sink rejects',
+        () async {
+      final controller = StreamController<List<int>>();
+      controller.stream.listen((_) {});
+      final sink = controller.sink.asSink();
+      final source = Buffer()..writeString('abc');
+      await controller.close();
+      await expectLater(sink.write(source, 3), throwsStateError);
+      expect(source.readString(), 'abc');
+    });
+
+    test('asSink partial byteCount leaves the rest in source', () async {
+      final controller = StreamController<List<int>>();
+      final chunks = <List<int>>[];
+      controller.stream.listen(chunks.add);
+      final sink = controller.sink.asSink();
+      final source = Buffer()..writeString('abc');
+      await sink.write(source, 2);
+      await Future<void>.delayed(Duration.zero);
+      expect(chunks, [
+        [97, 98],
+      ]);
+      expect(source.readString(), 'c');
+      await sink.close();
+      await controller.close();
+    });
+
+    test('buffered asSink keeps bytes when the stream sink is closed',
+        () async {
+      final controller = StreamController<List<int>>();
+      controller.stream.listen((_) {});
+      final buffered = controller.sink.asSink().buffer();
+      await buffered.writeString('abc');
+      await controller.close();
+      await expectLater(buffered.flush(), throwsStateError);
+      expect(buffered.buffer.readString(), 'abc');
+    });
+
+    test('asSource reads many chunks one at a time', () async {
+      final chunks = List<List<int>>.generate(5000, (i) => [i & 0xFF]);
+      final source = Stream<List<int>>.fromIterable(chunks).asSource();
+      final buffer = Buffer();
+      for (var i = 0; i < chunks.length; i++) {
+        expect(await source.read(buffer, 1), 1);
+      }
+      expect(buffer.size, chunks.length);
+      expect(await source.read(buffer, 1), -1);
+      await source.close();
+    });
   });
 
   group('Forwarding', () {

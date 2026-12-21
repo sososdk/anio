@@ -31,6 +31,7 @@ part 'src/io/async_sink.dart';
 part 'src/io/async_buffered_source.dart';
 part 'src/io/async_buffered_sink.dart';
 part 'src/io/real_async_buffered_source.dart';
+part 'src/io/operation_queue.dart';
 part 'src/io/real_async_buffered_sink.dart';
 part 'src/io/forwarding.dart';
 part 'src/io/blackhole.dart';
