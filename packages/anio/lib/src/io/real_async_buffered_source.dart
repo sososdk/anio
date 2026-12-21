@@ -15,7 +15,7 @@ final class RealAsyncBufferedSource
 
   final AsyncSource _source;
   final Buffer _buffer = Buffer();
-  final _OperationQueue _queue = _OperationQueue();
+  final OperationQueue _queue = OperationQueue();
 
   @override
   Buffer get buffer => _buffer;
@@ -23,7 +23,7 @@ final class RealAsyncBufferedSource
   /// Queues [action] after earlier reads and runs it while this source is
   /// still open.
   Future<T> _queueRead<T>(Future<T> Function() action) =>
-      _queue.scheduleResult(() {
+      _queue.schedule<T>(() {
         checkOpen();
         return action();
       });

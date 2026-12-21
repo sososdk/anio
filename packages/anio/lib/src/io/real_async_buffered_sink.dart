@@ -12,7 +12,7 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
 
   final AsyncSink _sink;
   final Buffer _buffer = Buffer();
-  final _OperationQueue _queue = _OperationQueue();
+  final OperationQueue _queue = OperationQueue();
 
   @override
   Buffer get buffer => _buffer;
@@ -22,9 +22,6 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
     if (_buffer.isNotEmpty) out.write(_buffer, _buffer.size);
     _buffer.write(out, out.size);
   }
-
-  Future<void> _schedule(Future<void> Function() action) =>
-      _queue.schedule(action);
 
   Future<void> _emitNow() async {
     final count = _buffer.size;
@@ -54,7 +51,7 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
 
   Future<void> _scheduleWrite(void Function() write) async {
     checkOpen();
-    await _schedule(() async {
+    await _queue.schedule(() async {
       write();
       await _emitCompleteSegmentsNow();
     });
@@ -63,13 +60,13 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
   @override
   Future<void> emit() async {
     checkOpen();
-    await _schedule(_emitNow);
+    await _queue.schedule(_emitNow);
   }
 
   @override
   Future<void> emitCompleteSegments() async {
     checkOpen();
-    await _schedule(_emitCompleteSegmentsNow);
+    await _queue.schedule(_emitCompleteSegmentsNow);
   }
 
   @override
@@ -152,7 +149,7 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
   Future<void> writeFrom(AsyncSource source, int byteCount) async {
     checkOpen();
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    await _schedule(() => _writeFromNow(source, byteCount));
+    await _queue.schedule(() => _writeFromNow(source, byteCount));
   }
 
   Future<void> _writeFromNow(AsyncSource source, int byteCount) async {
@@ -170,11 +167,8 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
   @override
   Future<int> writeAll(AsyncSource source) async {
     checkOpen();
-    return _scheduleResult(() => _writeAllNow(source));
+    return _queue.schedule(() => _writeAllNow(source));
   }
-
-  Future<T> _scheduleResult<T>(Future<T> Function() action) =>
-      _queue.scheduleResult(action);
 
   Future<int> _writeAllNow(AsyncSource source) async {
     var total = 0;
@@ -190,14 +184,14 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
   @override
   Future<void> flush() async {
     checkOpen();
-    await _schedule(() async {
+    await _queue.schedule(() async {
       await _emitNow();
       await _sink.flush();
     });
   }
 
   @override
-  Future<void> close() => closeOnce(() => _schedule(_closeAction));
+  Future<void> close() => closeOnce(() => _queue.schedule(_closeAction));
 
   Future<void> _closeAction() async {
     Object? firstError;

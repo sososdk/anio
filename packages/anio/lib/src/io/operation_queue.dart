@@ -6,58 +6,56 @@ part of '../../anio.dart';
 /// the previous one has finished, whether it succeeded or failed. A failing
 /// operation completes its own future with the error and does not stop later
 /// operations from running.
-final class _OperationQueue {
+///
+/// ```dart
+/// final queue = OperationQueue();
+///
+/// Future<void> append(String entry) => queue.schedule(() async {
+///       // At most one append runs at a time.
+///     });
+///
+/// Future<int> count() => queue.schedule(() async => 42);
+/// ```
+///
+/// The library uses this queue to serialize the overlapping calls of
+/// [RealAsyncBufferedSource] and [RealAsyncBufferedSink].
+final class OperationQueue {
+  /// Creates an empty operation queue.
+  OperationQueue();
+
   Future<void>? _pending;
 
-  /// Schedules [action] after the operations already in the queue.
-  Future<void> schedule(Future<void> Function() action) {
+  /// Schedules [action] after the operations already in the queue and completes
+  /// with the result of [action].
+  ///
+  /// When the queue is idle, [action] starts immediately. Otherwise it starts
+  /// once the earlier operations have finished. If [action] throws
+  /// synchronously, the returned future completes with that error and nothing
+  /// is queued.
+  Future<T> schedule<T>(Future<T> Function() action) {
     final pending = _pending;
+    final Future<T> result;
     if (pending == null) {
-      final Future<void> result;
       try {
         result = action();
       } catch (error, stackTrace) {
-        return Future<void>.error(error, stackTrace);
+        return Future<T>.error(error, stackTrace);
       }
-      final completer = Completer<void>();
-      late final Future<void> tail;
-      tail = result.then(
-        (_) {
-          if (identical(_pending, tail)) _pending = null;
-          completer.complete();
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          if (identical(_pending, tail)) _pending = null;
-          completer.completeError(error, stackTrace);
-        },
-      );
-      _pending = tail;
-      return completer.future;
+    } else {
+      result = pending.then((_) => action());
     }
-    final completer = Completer<void>();
+    // Track completion separately so that a failed operation does not stop
+    // the operations scheduled after it.
     late final Future<void> tail;
-    tail = pending.then((_) async {
-      try {
-        await action();
-        completer.complete();
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
-      } finally {
+    tail = result.then<void>(
+      (_) {
         if (identical(_pending, tail)) _pending = null;
-      }
-    });
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (identical(_pending, tail)) _pending = null;
+      },
+    );
     _pending = tail;
-    return completer.future;
-  }
-
-  /// Schedules [action] like [schedule] and completes with its result.
-  Future<T> scheduleResult<T>(Future<T> Function() action) {
-    final completer = Completer<T>();
-    schedule(() async {
-      completer.complete(await action());
-    }).catchError((Object error, StackTrace stackTrace) {
-      if (!completer.isCompleted) completer.completeError(error, stackTrace);
-    });
-    return completer.future;
+    return result;
   }
 }

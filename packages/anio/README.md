@@ -197,6 +197,7 @@ final stream = source.asStream().timeout(const Duration(seconds: 5));
 | `AsyncHashingSource`, `AsyncHashingSink` | Asynchronous hashing wrappers |
 | `HashFunction` | MD5, SHA-1, SHA-256, SHA-512, and HMAC functions |
 | `CloseGuard` | Mixin with close-state bookkeeping for custom sources, sinks, and adapters |
+| `OperationQueue` | Runs asynchronous operations one at a time in schedule order |
 | `EOFException` | Unexpected end of input |
 
 ### Adapters and extensions
@@ -248,6 +249,26 @@ closing only changes the object's own state. `isClosed` reports the current
 state. `checkOpen`, `beginClose`, `markClosed`, and `closeOnce` are annotated
 `@protected`, so the analyzer warns when they are called on an instance from
 outside the mixing class.
+
+### Serializing asynchronous operations
+
+`OperationQueue` runs asynchronous operations one at a time in the order they
+are scheduled. The library uses it for `RealAsyncBufferedSource` and
+`RealAsyncBufferedSink`:
+
+```dart
+final queue = OperationQueue();
+
+Future<void> append(String entry) => queue.schedule(() async {
+  // At most one append runs at a time.
+});
+
+Future<int> count() => queue.schedule(() async => 42);
+```
+
+`schedule` returns the result of its operation. An operation that fails
+completes its own future with the error; operations scheduled after it still
+run.
 
 ## Notes and limitations
 

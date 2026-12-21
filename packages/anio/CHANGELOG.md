@@ -12,6 +12,7 @@
 - Integer read/write methods accept an optional `Endian` argument (big-endian by default) and use signed byte semantics.
 - Added `Stream<List<int>>` and `StreamSink<List<int>>` adapters, synchronous and asynchronous forwarding/hashing wrappers, and `blackholeSink()` / `asyncBlackholeSink()`.
 - Added the `CloseGuard` mixin with `isClosed`, `checkOpen`, `beginClose`, `markClosed`, and `closeOnce` for sharing close-state bookkeeping in custom sources, sinks, and adapters; the state-changing helpers are annotated `@protected`.
+- Added `OperationQueue`, whose `schedule` method runs asynchronous operations one at a time in the order they are scheduled and completes with each operation's result.
 - Added incremental MD5, SHA-1, SHA-256, SHA-512, and HMAC hashing, plus convenience hash helpers on `ByteString` and `Buffer`.
 - Added `readFully`/`readFullyInto`, `ByteString.copyInto`, constant-time equality, lenient Base64/hex decoding, and debug `toString` formatting.
 - `rangeEquals` returns `false` for out-of-range arguments on `ByteString`, `Buffer`, and buffered sources, including empty ranges that start past the end.
