@@ -10,6 +10,7 @@ import 'dart:core' as core;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:meta/meta.dart' show protected;
 
 import 'src/buffer/segment.dart';
 import 'src/buffer/segment_pool.dart';

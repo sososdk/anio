@@ -3,7 +3,7 @@ part of '../../anio.dart';
 /// An asynchronous [AsyncBufferedSource] that buffers reads from a delegate
 /// [AsyncSource].
 final class RealAsyncBufferedSource
-    with _CloseGuard
+    with CloseGuard
     implements AsyncBufferedSource {
   /// Creates a buffered source that reads from [source].
   RealAsyncBufferedSource(this._source);
@@ -27,7 +27,7 @@ final class RealAsyncBufferedSource
   @override
   Future<int> read(Buffer sink, int byteCount) async {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     if (_buffer.isEmpty) {
       if (byteCount == 0) return 0;
       final readCount = await _readFromSource();
@@ -40,7 +40,7 @@ final class RealAsyncBufferedSource
 
   @override
   Future<bool> exhausted() async {
-    _checkOpen();
+    checkOpen();
     if (_buffer.isNotEmpty) return false;
     return await _readFromSource() == -1;
   }
@@ -48,7 +48,7 @@ final class RealAsyncBufferedSource
   @override
   Future<bool> request(int byteCount) async {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     while (_buffer.size < byteCount) {
       if (await _readFromSource() == -1) return false;
     }
@@ -68,7 +68,7 @@ final class RealAsyncBufferedSource
 
   @override
   Future<Uint8List> readByteArray({int? byteCount}) async {
-    _checkOpen();
+    checkOpen();
     if (byteCount == null) {
       await _drain();
       return _buffer.readByteArray();
@@ -86,7 +86,7 @@ final class RealAsyncBufferedSource
   }) async {
     final count = byteCount ?? sink.length - offset;
     RangeError.checkValidRange(offset, offset + count, sink.length);
-    _checkOpen();
+    checkOpen();
     if (_buffer.isEmpty) {
       if (count == 0) return 0;
       final readCount = await _readFromSource();
@@ -99,7 +99,7 @@ final class RealAsyncBufferedSource
 
   @override
   Future<ByteString> readByteString({int? byteCount}) async {
-    _checkOpen();
+    checkOpen();
     if (byteCount == null) {
       await _drain();
       return _buffer.readByteString();
@@ -111,7 +111,7 @@ final class RealAsyncBufferedSource
 
   @override
   Future<int> readAll(AsyncSink sink) async {
-    _checkOpen();
+    checkOpen();
     var total = 0;
     while (true) {
       final readCount = await _readFromSource();
@@ -133,7 +133,7 @@ final class RealAsyncBufferedSource
   @override
   Future<void> readFully(Buffer sink, int byteCount) async {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     try {
       await require(byteCount);
       sink.write(_buffer, byteCount);
@@ -145,7 +145,7 @@ final class RealAsyncBufferedSource
 
   @override
   Future<void> readFullyInto(Uint8List sink) async {
-    _checkOpen();
+    checkOpen();
     try {
       await require(sink.length);
       _drainInto(sink, sink.length);
@@ -242,7 +242,7 @@ final class RealAsyncBufferedSource
     convert.Encoding encoding = convert.utf8,
     int? byteCount,
   }) async {
-    _checkOpen();
+    checkOpen();
     if (byteCount == null) {
       await _drain();
       return _decodeString(encoding);
@@ -254,7 +254,7 @@ final class RealAsyncBufferedSource
 
   @override
   Future<String?> readLine({convert.Encoding encoding = convert.utf8}) async {
-    _checkOpen();
+    checkOpen();
     while (true) {
       final newline = _buffer.indexOf(0x0A);
       if (newline != -1) return _consumeLine(newline, encoding);
@@ -271,7 +271,7 @@ final class RealAsyncBufferedSource
     convert.Encoding encoding = convert.utf8,
     int? limit,
   }) async {
-    _checkOpen();
+    checkOpen();
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
     final scanLength = limit == null ? null : limit + 1;
     while (true) {
@@ -334,7 +334,7 @@ final class RealAsyncBufferedSource
   @override
   Future<void> skip(int byteCount) async {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     var remaining = byteCount;
     while (remaining > 0) {
       if (_buffer.isEmpty) {
@@ -356,7 +356,7 @@ final class RealAsyncBufferedSource
         throw RangeError.range(fromIndex, 0, toIndex, 'fromIndex');
       }
     }
-    _checkOpen();
+    checkOpen();
     while (toIndex == null || fromIndex < toIndex) {
       final result =
           _buffer.indexOf(byte, fromIndex: fromIndex, toIndex: toIndex);
@@ -383,7 +383,7 @@ final class RealAsyncBufferedSource
         throw RangeError.range(fromIndex, 0, toIndex, 'fromIndex');
       }
     }
-    _checkOpen();
+    checkOpen();
     if (bytes.isEmpty) throw ArgumentError('byteCount == 0');
     var from = fromIndex;
     while (true) {
@@ -425,7 +425,7 @@ final class RealAsyncBufferedSource
     int fromIndex = 0,
   }) async {
     RangeError.checkNotNegative(fromIndex, 'fromIndex');
-    _checkOpen();
+    checkOpen();
     if (targetBytes.isEmpty) return -1;
     while (true) {
       final result = _buffer.indexOfElement(targetBytes, fromIndex: fromIndex);
@@ -444,7 +444,7 @@ final class RealAsyncBufferedSource
     int bytesOffset = 0,
     int? byteCount,
   }) async {
-    _checkOpen();
+    checkOpen();
     final count = byteCount ?? bytes.length - bytesOffset;
     if (count < 0 || offset < 0 || bytesOffset < 0) return false;
     if (bytesOffset + count > bytes.length) return false;
@@ -459,12 +459,12 @@ final class RealAsyncBufferedSource
 
   @override
   AsyncBufferedSource peek() {
-    _checkOpen();
+    checkOpen();
     return RealAsyncBufferedSource(_AsyncPeekSource(this));
   }
 
   @override
-  Future<void> close() => _closeOnce(_closeSource);
+  Future<void> close() => closeOnce(_closeSource);
 
   Future<void> _closeSource() async {
     try {
@@ -478,7 +478,7 @@ final class RealAsyncBufferedSource
   String toString() => 'buffered($_source)';
 }
 
-final class _AsyncPeekSource with _CloseGuard implements AsyncSource {
+final class _AsyncPeekSource with CloseGuard implements AsyncSource {
   _AsyncPeekSource(this._upstream)
       : _startVersion = _upstream._buffer._consumeVersion;
 
@@ -489,7 +489,7 @@ final class _AsyncPeekSource with _CloseGuard implements AsyncSource {
   @override
   Future<int> read(Buffer sink, int byteCount) async {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     final buffer = _upstream._buffer;
     if (buffer._consumeVersion != _startVersion) {
       throw StateError(
@@ -511,6 +511,6 @@ final class _AsyncPeekSource with _CloseGuard implements AsyncSource {
 
   @override
   Future<void> close() async {
-    _markClosed();
+    markClosed();
   }
 }

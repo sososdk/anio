@@ -1,7 +1,7 @@
 part of '../../anio.dart';
 
 /// A synchronous [BufferedSource] that buffers reads from a delegate [Source].
-final class RealBufferedSource with _CloseGuard implements BufferedSource {
+final class RealBufferedSource with CloseGuard implements BufferedSource {
   /// Creates a buffered source that reads from [source].
   RealBufferedSource(this._source);
 
@@ -24,7 +24,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
   @override
   int read(Buffer sink, int byteCount) {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     if (_buffer.isEmpty) {
       if (byteCount == 0) return 0;
       final readCount = _readFromSource();
@@ -37,7 +37,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
 
   @override
   bool exhausted() {
-    _checkOpen();
+    checkOpen();
     if (_buffer.isNotEmpty) return false;
     return _readFromSource() == -1;
   }
@@ -45,7 +45,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
   @override
   bool request(int byteCount) {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     while (_buffer.size < byteCount) {
       if (_readFromSource() == -1) return false;
     }
@@ -65,7 +65,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
 
   @override
   Uint8List readByteArray({int? byteCount}) {
-    _checkOpen();
+    checkOpen();
     if (byteCount == null) {
       _drain();
       return _buffer.readByteArray();
@@ -83,7 +83,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
   }) {
     final count = byteCount ?? sink.length - offset;
     RangeError.checkValidRange(offset, offset + count, sink.length);
-    _checkOpen();
+    checkOpen();
     if (_buffer.isEmpty) {
       if (count == 0) return 0;
       final readCount = _readFromSource();
@@ -96,7 +96,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
 
   @override
   ByteString readByteString({int? byteCount}) {
-    _checkOpen();
+    checkOpen();
     if (byteCount == null) {
       _drain();
       return _buffer.readByteString();
@@ -108,7 +108,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
 
   @override
   int readAll(Sink sink) {
-    _checkOpen();
+    checkOpen();
     var total = 0;
     while (true) {
       final readCount = _readFromSource();
@@ -130,7 +130,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
   @override
   void readFully(Buffer sink, int byteCount) {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     try {
       require(byteCount);
       sink.write(_buffer, byteCount);
@@ -142,7 +142,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
 
   @override
   void readFullyInto(Uint8List sink) {
-    _checkOpen();
+    checkOpen();
     try {
       require(sink.length);
       _drainInto(sink, sink.length);
@@ -239,7 +239,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
     convert.Encoding encoding = convert.utf8,
     int? byteCount,
   }) {
-    _checkOpen();
+    checkOpen();
     if (byteCount == null) {
       _drain();
       return _decodeString(encoding);
@@ -251,7 +251,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
 
   @override
   String? readLine({convert.Encoding encoding = convert.utf8}) {
-    _checkOpen();
+    checkOpen();
     while (true) {
       final newline = _buffer.indexOf(0x0A);
       if (newline != -1) return _consumeLine(newline, encoding);
@@ -268,7 +268,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
     convert.Encoding encoding = convert.utf8,
     int? limit,
   }) {
-    _checkOpen();
+    checkOpen();
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
     final scanLength = limit == null ? null : limit + 1;
     while (true) {
@@ -331,7 +331,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
   @override
   void skip(int byteCount) {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     var remaining = byteCount;
     while (remaining > 0) {
       if (_buffer.isEmpty) {
@@ -353,7 +353,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
         throw RangeError.range(fromIndex, 0, toIndex, 'fromIndex');
       }
     }
-    _checkOpen();
+    checkOpen();
     while (toIndex == null || fromIndex < toIndex) {
       final result =
           _buffer.indexOf(byte, fromIndex: fromIndex, toIndex: toIndex);
@@ -380,7 +380,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
         throw RangeError.range(fromIndex, 0, toIndex, 'fromIndex');
       }
     }
-    _checkOpen();
+    checkOpen();
     if (bytes.isEmpty) throw ArgumentError('byteCount == 0');
     var from = fromIndex;
     while (true) {
@@ -422,7 +422,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
     int fromIndex = 0,
   }) {
     RangeError.checkNotNegative(fromIndex, 'fromIndex');
-    _checkOpen();
+    checkOpen();
     if (targetBytes.isEmpty) return -1;
     while (true) {
       final result = _buffer.indexOfElement(targetBytes, fromIndex: fromIndex);
@@ -441,7 +441,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
     int bytesOffset = 0,
     int? byteCount,
   }) {
-    _checkOpen();
+    checkOpen();
     final count = byteCount ?? bytes.length - bytesOffset;
     if (count < 0 || offset < 0 || bytesOffset < 0) return false;
     if (bytesOffset + count > bytes.length) return false;
@@ -456,13 +456,13 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
 
   @override
   BufferedSource peek() {
-    _checkOpen();
+    checkOpen();
     return RealBufferedSource(_PeekSource(this));
   }
 
   @override
   void close() {
-    if (!_beginClose()) return;
+    if (!beginClose()) return;
     try {
       _source.close();
     } finally {
@@ -474,7 +474,7 @@ final class RealBufferedSource with _CloseGuard implements BufferedSource {
   String toString() => 'buffered($_source)';
 }
 
-final class _PeekSource with _CloseGuard implements Source {
+final class _PeekSource with CloseGuard implements Source {
   _PeekSource(this._upstream)
       : _startVersion = _upstream._buffer._consumeVersion;
 
@@ -485,7 +485,7 @@ final class _PeekSource with _CloseGuard implements Source {
   @override
   int read(Buffer sink, int byteCount) {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     final buffer = _upstream._buffer;
     if (buffer._consumeVersion != _startVersion) {
       throw StateError(
@@ -507,6 +507,6 @@ final class _PeekSource with _CloseGuard implements Source {
 
   @override
   void close() {
-    _markClosed();
+    markClosed();
   }
 }

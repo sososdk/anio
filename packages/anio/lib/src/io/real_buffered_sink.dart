@@ -2,7 +2,7 @@ part of '../../anio.dart';
 
 /// A synchronous [BufferedSink] that buffers writes in memory before
 /// forwarding complete segments to a delegate [Sink].
-final class RealBufferedSink with _CloseGuard implements BufferedSink {
+final class RealBufferedSink with CloseGuard implements BufferedSink {
   /// Creates a buffered sink that forwards writes to [sink].
   RealBufferedSink(this._sink);
 
@@ -24,47 +24,47 @@ final class RealBufferedSink with _CloseGuard implements BufferedSink {
 
   @override
   void emit() {
-    _checkOpen();
+    checkOpen();
     _emitAll();
   }
 
   @override
   void emitCompleteSegments() {
-    _checkOpen();
+    checkOpen();
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void writeByte(int value) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeByte(value);
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void writeShort(int value, {Endian endian = Endian.big}) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeShort(value, endian: endian);
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void writeInt(int value, {Endian endian = Endian.big}) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeInt(value, endian: endian);
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void writeLong(int value, {Endian endian = Endian.big}) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeLong(value, endian: endian);
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void writeUtf8CodePoint(int codePoint) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeUtf8CodePoint(codePoint);
     _emitCompleteSegmentsIfNeeded();
   }
@@ -76,7 +76,7 @@ final class RealBufferedSink with _CloseGuard implements BufferedSink {
     int start = 0,
     int? end,
   }) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeString(value, encoding: encoding, start: start, end: end);
     _emitCompleteSegmentsIfNeeded();
   }
@@ -87,7 +87,7 @@ final class RealBufferedSink with _CloseGuard implements BufferedSink {
     int offset = 0,
     int? byteCount,
   }) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeBytes(source, offset: offset, byteCount: byteCount);
     _emitCompleteSegmentsIfNeeded();
   }
@@ -98,35 +98,35 @@ final class RealBufferedSink with _CloseGuard implements BufferedSink {
     int offset = 0,
     int? byteCount,
   }) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeByteString(source, offset: offset, byteCount: byteCount);
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void writeDecimalLong(int value) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeDecimalLong(value);
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void writeHexadecimalUnsignedLong(int value) {
-    _checkOpen();
+    checkOpen();
     _buffer.writeHexadecimalUnsignedLong(value);
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void write(Buffer source, int byteCount) {
-    _checkOpen();
+    checkOpen();
     _buffer.write(source, byteCount);
     _emitCompleteSegmentsIfNeeded();
   }
 
   @override
   void writeFrom(Source source, int byteCount) {
-    _checkOpen();
+    checkOpen();
     RangeError.checkNotNegative(byteCount, 'byteCount');
     var remaining = byteCount;
     while (remaining > 0) {
@@ -141,7 +141,7 @@ final class RealBufferedSink with _CloseGuard implements BufferedSink {
 
   @override
   int writeAll(Source source) {
-    _checkOpen();
+    checkOpen();
     var total = 0;
     while (true) {
       final readCount = source.read(_buffer, Segment.size);
@@ -154,14 +154,14 @@ final class RealBufferedSink with _CloseGuard implements BufferedSink {
 
   @override
   void flush() {
-    _checkOpen();
+    checkOpen();
     _emitAll();
     _sink.flush();
   }
 
   @override
   void close() {
-    if (!_beginClose()) return;
+    if (!beginClose()) return;
     Object? firstError;
     StackTrace? firstStack;
     try {

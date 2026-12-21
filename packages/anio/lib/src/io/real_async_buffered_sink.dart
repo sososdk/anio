@@ -2,9 +2,7 @@ part of '../../anio.dart';
 
 /// An asynchronous [AsyncBufferedSink] that buffers writes in memory before
 /// forwarding complete segments to a delegate [AsyncSink].
-final class RealAsyncBufferedSink
-    with _CloseGuard
-    implements AsyncBufferedSink {
+final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
   /// Creates a buffered sink that forwards writes to [sink].
   RealAsyncBufferedSink(this._sink);
 
@@ -88,7 +86,7 @@ final class RealAsyncBufferedSink
   }
 
   Future<void> _scheduleWrite(void Function() write) async {
-    _checkOpen();
+    checkOpen();
     await _schedule(() async {
       write();
       await _emitCompleteSegmentsNow();
@@ -97,13 +95,13 @@ final class RealAsyncBufferedSink
 
   @override
   Future<void> emit() async {
-    _checkOpen();
+    checkOpen();
     await _schedule(_emitNow);
   }
 
   @override
   Future<void> emitCompleteSegments() async {
-    _checkOpen();
+    checkOpen();
     await _schedule(_emitCompleteSegmentsNow);
   }
 
@@ -185,7 +183,7 @@ final class RealAsyncBufferedSink
 
   @override
   Future<void> writeFrom(AsyncSource source, int byteCount) async {
-    _checkOpen();
+    checkOpen();
     RangeError.checkNotNegative(byteCount, 'byteCount');
     await _schedule(() => _writeFromNow(source, byteCount));
   }
@@ -204,7 +202,7 @@ final class RealAsyncBufferedSink
 
   @override
   Future<int> writeAll(AsyncSource source) async {
-    _checkOpen();
+    checkOpen();
     return _scheduleResult(() => _writeAllNow(source));
   }
 
@@ -234,7 +232,7 @@ final class RealAsyncBufferedSink
 
   @override
   Future<void> flush() async {
-    _checkOpen();
+    checkOpen();
     await _schedule(() async {
       await _emitNow();
       await _sink.flush();
@@ -242,7 +240,7 @@ final class RealAsyncBufferedSink
   }
 
   @override
-  Future<void> close() => _closeOnce(() => _schedule(_closeAction));
+  Future<void> close() => closeOnce(() => _schedule(_closeAction));
 
   Future<void> _closeAction() async {
     Object? firstError;

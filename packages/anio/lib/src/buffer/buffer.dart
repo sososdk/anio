@@ -1271,7 +1271,7 @@ final class Buffer implements BufferedSource, BufferedSink {
   }
 }
 
-final class _BufferPeekSource with _CloseGuard implements Source {
+final class _BufferPeekSource with CloseGuard implements Source {
   _BufferPeekSource(this._buffer) : _startVersion = _buffer._consumeVersion;
 
   final Buffer _buffer;
@@ -1281,7 +1281,7 @@ final class _BufferPeekSource with _CloseGuard implements Source {
   @override
   int read(Buffer sink, int byteCount) {
     RangeError.checkNotNegative(byteCount, 'byteCount');
-    _checkOpen();
+    checkOpen();
     if (_buffer._consumeVersion != _startVersion) {
       throw StateError(
         'Peek source is invalid because upstream source was used',
@@ -1297,6 +1297,6 @@ final class _BufferPeekSource with _CloseGuard implements Source {
 
   @override
   void close() {
-    _markClosed();
+    markClosed();
   }
 }

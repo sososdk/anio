@@ -190,6 +190,7 @@ final stream = source.asStream().timeout(const Duration(seconds: 5));
 | `HashingSource`, `HashingSink` | Synchronous hashing wrappers |
 | `AsyncHashingSource`, `AsyncHashingSink` | Asynchronous hashing wrappers |
 | `HashFunction` | MD5, SHA-1, SHA-256, SHA-512, and HMAC functions |
+| `CloseGuard` | Mixin with close-state bookkeeping for custom sources, sinks, and adapters |
 | `EOFException` | Unexpected end of input |
 
 ### Adapters and extensions
@@ -205,6 +206,42 @@ final stream = source.asStream().timeout(const Duration(seconds: 5));
 - `Source.asStream({int chunkSize})` / `AsyncSource.asStream({int chunkSize})`
   — read into a byte stream.
 - `blackholeSink()` / `asyncBlackholeSink()` — discard every byte written.
+
+### Custom sources and sinks
+
+`CloseGuard` provides the close-state bookkeeping used by the built-in
+implementations. Mix it into a custom `Source`, `Sink`, `AsyncSource`, or
+`AsyncSink`:
+
+```dart
+final class MemorySink with CloseGuard implements Sink {
+  final Buffer _buffer = Buffer();
+
+  @override
+  void write(Buffer source, int byteCount) {
+    checkOpen();
+    _buffer.write(source, byteCount);
+  }
+
+  @override
+  void flush() {
+    checkOpen();
+  }
+
+  @override
+  void close() {
+    if (!beginClose()) return;
+    // Release resources.
+  }
+}
+```
+
+For asynchronous implementations, return `closeOnce(() async { ... })` from
+`close()` so repeated calls share one close future. Use `markClosed()` when
+closing only changes the object's own state. `isClosed` reports the current
+state. `checkOpen`, `beginClose`, `markClosed`, and `closeOnce` are annotated
+`@protected`, so the analyzer warns when they are called on an instance from
+outside the mixing class.
 
 ## Notes and limitations
 

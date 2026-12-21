@@ -11,6 +11,7 @@
 - Added `readString`/`writeString` with optional `Encoding` (UTF-8 by default), `readLine`/`readLineStrict` with optional `Encoding` and `limit`, and retained UTF-8 code point helpers.
 - Integer read/write methods accept an optional `Endian` argument (big-endian by default) and use signed byte semantics.
 - Added `Stream<List<int>>` and `StreamSink<List<int>>` adapters, synchronous and asynchronous forwarding/hashing wrappers, and `blackholeSink()` / `asyncBlackholeSink()`.
+- Added the `CloseGuard` mixin with `isClosed`, `checkOpen`, `beginClose`, `markClosed`, and `closeOnce` for sharing close-state bookkeeping in custom sources, sinks, and adapters; the state-changing helpers are annotated `@protected`.
 - Added incremental MD5, SHA-1, SHA-256, SHA-512, and HMAC hashing, plus convenience hash helpers on `ByteString` and `Buffer`.
 - Added `readFully`/`readFullyInto`, `ByteString.copyInto`, constant-time equality, lenient Base64/hex decoding, and debug `toString` formatting.
 - Added buffered substring and byte-array helpers, `readAll`/`writeAll`/`writeFrom` segment batching, and `peek` support.

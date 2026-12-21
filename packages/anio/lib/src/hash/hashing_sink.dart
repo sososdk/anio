@@ -4,7 +4,7 @@ part of '../../anio.dart';
 ///
 /// The [hash] getter returns the hash of the bytes written since creation or
 /// the previous [hash] call and resets the hash state.
-final class HashingSink with _CloseGuard implements Sink {
+final class HashingSink with CloseGuard implements Sink {
   /// Creates a hashing sink that forwards bytes to [sink] while hashing them
   /// with [function].
   HashingSink(Sink sink, HashFunction function)
@@ -52,7 +52,7 @@ final class HashingSink with _CloseGuard implements Sink {
 
   @override
   void write(Buffer source, int byteCount) {
-    _checkOpen();
+    checkOpen();
     RangeError.checkValidRange(0, byteCount, source.size);
     if (byteCount > 0) {
       source._forEachRange(
@@ -66,13 +66,13 @@ final class HashingSink with _CloseGuard implements Sink {
 
   @override
   void flush() {
-    _checkOpen();
+    checkOpen();
     _sink.flush();
   }
 
   @override
   void close() {
-    if (!_beginClose()) return;
+    if (!beginClose()) return;
     _sink.close();
   }
 }
@@ -81,7 +81,7 @@ final class HashingSink with _CloseGuard implements Sink {
 ///
 /// The [hash] getter returns the hash of the bytes written since creation or
 /// the previous [hash] call and resets the hash state.
-final class AsyncHashingSink with _CloseGuard implements AsyncSink {
+final class AsyncHashingSink with CloseGuard implements AsyncSink {
   /// Creates a hashing sink that forwards bytes to [sink] while hashing them
   /// with [function].
   AsyncHashingSink(AsyncSink sink, HashFunction function)
@@ -129,7 +129,7 @@ final class AsyncHashingSink with _CloseGuard implements AsyncSink {
 
   @override
   Future<void> write(Buffer source, int byteCount) async {
-    _checkOpen();
+    checkOpen();
     RangeError.checkValidRange(0, byteCount, source.size);
     if (byteCount > 0) {
       source._forEachRange(
@@ -143,10 +143,10 @@ final class AsyncHashingSink with _CloseGuard implements AsyncSink {
 
   @override
   Future<void> flush() async {
-    _checkOpen();
+    checkOpen();
     await _sink.flush();
   }
 
   @override
-  Future<void> close() => _closeOnce(_sink.close);
+  Future<void> close() => closeOnce(_sink.close);
 }

@@ -1,6 +1,6 @@
 part of '../../anio.dart';
 
-final class _StreamSource with _CloseGuard implements AsyncSource {
+final class _StreamSource with CloseGuard implements AsyncSource {
   _StreamSource(Stream<List<int>> stream)
       : _iterator = StreamIterator<List<int>>(stream);
 
@@ -12,7 +12,7 @@ final class _StreamSource with _CloseGuard implements AsyncSource {
 
   @override
   Future<int> read(Buffer sink, int byteCount) async {
-    _checkOpen();
+    checkOpen();
     RangeError.checkNotNegative(byteCount, 'byteCount');
     if (byteCount == 0) return 0;
     while (true) {
@@ -34,7 +34,7 @@ final class _StreamSource with _CloseGuard implements AsyncSource {
       _offset = 0;
       if (_done) return -1;
       final hasNext = await _next();
-      if (_isClosed) return -1;
+      if (isClosed) return -1;
       if (!hasNext) {
         _done = true;
         return -1;
@@ -53,7 +53,7 @@ final class _StreamSource with _CloseGuard implements AsyncSource {
   }
 
   @override
-  Future<void> close() => _closeOnce(_closeStream);
+  Future<void> close() => closeOnce(_closeStream);
 
   Future<void> _closeStream() async {
     if (!_closeSignal.isCompleted) _closeSignal.complete(false);
@@ -63,14 +63,14 @@ final class _StreamSource with _CloseGuard implements AsyncSource {
   }
 }
 
-final class _StreamSinkAdapter with _CloseGuard implements AsyncSink {
+final class _StreamSinkAdapter with CloseGuard implements AsyncSink {
   _StreamSinkAdapter(this._sink);
 
   final StreamSink<List<int>> _sink;
 
   @override
   Future<void> write(Buffer source, int byteCount) async {
-    _checkOpen();
+    checkOpen();
     if (byteCount < 0 || byteCount > source.size) {
       throw RangeError.range(byteCount, 0, source.size, 'byteCount');
     }
@@ -81,11 +81,11 @@ final class _StreamSinkAdapter with _CloseGuard implements AsyncSink {
 
   @override
   Future<void> flush() async {
-    _checkOpen();
+    checkOpen();
   }
 
   @override
-  Future<void> close() => _closeOnce(_sink.close);
+  Future<void> close() => closeOnce(_sink.close);
 }
 
 /// Adapts a byte stream to an asynchronous [AsyncSource].
