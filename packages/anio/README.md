@@ -2,7 +2,7 @@
 
 A pure Dart I/O library with immutable byte strings, a segmented byte buffer,
 separate synchronous and asynchronous sources and sinks, buffered reads and
-writes, stream adapters, a bounded pipe, and incremental hashing.
+writes, stream adapters, and incremental hashing.
 
 ## Features
 
@@ -26,8 +26,6 @@ writes, stream adapters, a bounded pipe, and incremental hashing.
 - **Adapters and wrappers** — `Stream<List<int>>` and `StreamSink<List<int>>`
   adapters, synchronous and asynchronous forwarding/hashing wrappers, and
   blackhole sinks.
-- **`Pipe`** — bounded asynchronous pipe with backpressure, cancellation, and
-  `fold`.
 - **Hashing** — incremental MD5, SHA-1, SHA-256, SHA-512, and HMAC wrappers for
   synchronous and asynchronous sources and sinks.
 - **Errors** — `EOFException` for unexpected end of input. Time limits can be
@@ -164,18 +162,6 @@ buffer contains a complete 8 KiB segment, the buffered sink writes complete
 segments to the underlying sink automatically. On the asynchronous interface,
 the returned `Future<void>` completes after those required writes finish.
 
-### Pipes
-
-```dart
-final pipe = Pipe(maxBufferSize: 8192);
-final writer = pipe.sink();
-final reader = pipe.source();
-
-await writer.writeString('piped data');
-await writer.close();
-print(await reader.readString()); // piped data
-```
-
 ### Time limits
 
 Timeouts are handled by Dart's standard APIs at the call site:
@@ -185,17 +171,7 @@ final data = await source.readByte().timeout(const Duration(seconds: 5));
 final stream = source.asStream().timeout(const Duration(seconds: 5));
 ```
 
-`Future.timeout` does not cancel the underlying operation. For a blocked
-`Pipe` operation, call `Pipe.cancel()` when a timeout occurs to discard
-buffered bytes and wake pending waiters:
-
-```dart
-try {
-  await pipe.sink().flush().timeout(const Duration(seconds: 5));
-} on TimeoutException {
-  pipe.cancel();
-}
-```
+`Future.timeout` does not cancel the underlying operation.
 
 ## API overview
 
@@ -214,7 +190,6 @@ try {
 | `HashingSource`, `HashingSink` | Synchronous hashing wrappers |
 | `AsyncHashingSource`, `AsyncHashingSink` | Asynchronous hashing wrappers |
 | `HashFunction` | MD5, SHA-1, SHA-256, SHA-512, and HMAC functions |
-| `Pipe` | Bounded async in-memory pipe |
 | `EOFException` | Unexpected end of input |
 
 ### Adapters and extensions

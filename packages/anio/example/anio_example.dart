@@ -23,13 +23,4 @@ Future<void> main() async {
     if (line == null) break;
     stdout.writeln('line: $line');
   }
-
-  // A bounded asynchronous pipe.
-  final pipe = Pipe();
-  final writer = pipe.sink();
-  final reader = pipe.source();
-  await writer.writeString('piped data');
-  await writer.close();
-  final bytes = await reader.readByteString();
-  stdout.writeln('pipe: ${bytes.utf8()} (${bytes.size} bytes)');
 }

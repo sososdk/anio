@@ -1,6 +1,6 @@
 /// A pure Dart I/O library providing immutable byte strings, a segmented byte
 /// buffer, synchronous and asynchronous sources and sinks, buffered reads and
-/// writes, stream adapters, a bounded pipe, and incremental hashing.
+/// writes, stream adapters, and incremental hashing.
 library;
 
 import 'dart:async';
@@ -33,7 +33,6 @@ part 'src/io/real_async_buffered_source.dart';
 part 'src/io/real_async_buffered_sink.dart';
 part 'src/io/forwarding.dart';
 part 'src/io/blackhole.dart';
-part 'src/io/pipe.dart';
 part 'src/adapters/stream_adapters.dart';
 part 'src/hash/hash_function.dart';
 part 'src/hash/hashing_source.dart';

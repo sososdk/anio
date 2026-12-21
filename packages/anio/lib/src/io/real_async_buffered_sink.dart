@@ -11,19 +11,12 @@ final class RealAsyncBufferedSink
   final AsyncSink _sink;
   final Buffer _buffer = Buffer();
   Future<void>? _pending;
-  bool _canceled = false;
 
   @override
   Buffer get buffer => _buffer;
 
-  void _cancel() {
-    _canceled = true;
-    _markClosed();
-    _buffer.clear();
-  }
-
   void _restore(Buffer out) {
-    if (_canceled || out.isEmpty) return;
+    if (out.isEmpty) return;
     if (_buffer.isNotEmpty) out.write(_buffer, _buffer.size);
     _buffer.write(out, out.size);
   }
@@ -69,7 +62,6 @@ final class RealAsyncBufferedSink
   }
 
   Future<void> _emitNow() async {
-    if (_canceled) throw StateError('canceled');
     final count = _buffer.size;
     if (count == 0) return;
     final out = Buffer();
@@ -83,7 +75,6 @@ final class RealAsyncBufferedSink
   }
 
   Future<void> _emitCompleteSegmentsNow() async {
-    if (_canceled) throw StateError('canceled');
     final count = _buffer.completeSegmentByteCount();
     if (count == 0) return;
     final out = Buffer();
@@ -99,7 +90,6 @@ final class RealAsyncBufferedSink
   Future<void> _scheduleWrite(void Function() write) async {
     _checkOpen();
     await _schedule(() async {
-      if (_canceled) throw StateError('canceled');
       write();
       await _emitCompleteSegmentsNow();
     });
@@ -203,13 +193,8 @@ final class RealAsyncBufferedSink
   Future<void> _writeFromNow(AsyncSource source, int byteCount) async {
     var remaining = byteCount;
     while (remaining > 0) {
-      if (_canceled) throw StateError('canceled');
       final request = _min(remaining, Segment.size);
       final readCount = await source.read(_buffer, request);
-      if (_canceled) {
-        _buffer.clear();
-        throw StateError('canceled');
-      }
       if (readCount == -1) throw const EOFException();
       if (readCount == 0) throw StateError('Source returned 0 bytes');
       remaining -= readCount;
@@ -239,12 +224,7 @@ final class RealAsyncBufferedSink
   Future<int> _writeAllNow(AsyncSource source) async {
     var total = 0;
     while (true) {
-      if (_canceled) throw StateError('canceled');
       final readCount = await source.read(_buffer, Segment.size);
-      if (_canceled) {
-        _buffer.clear();
-        throw StateError('canceled');
-      }
       if (readCount == -1) return total;
       if (readCount == 0) throw StateError('Source returned 0 bytes');
       total += readCount;
