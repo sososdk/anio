@@ -7,11 +7,12 @@ Pure Dart packages workspace managed with [Dart pub workspaces](https://dart.dev
 | Package | Version | Description |
 | --- | --- | --- |
 | [`anio`](packages/anio) | 3.0.0 | Pure Dart I/O library: byte strings, segmented buffers, sync/async sources and sinks, hashing |
+| [`anfs`](packages/anfs) | 0.1.0 | Cross-platform asynchronous file system built on fs_shim, integrated with anio |
 | [`anio_example`](packages/anio_example) | 0.1.0 | Example package used to verify the workspace setup |
 
 ## Requirements
 
-- Dart SDK `^3.11.0` (workspace glob support + Melos 8)
+- Dart SDK `^3.12.0` (workspace glob support, Melos 8, and `fs_shim` 2.8)
 - Melos is declared as a dev dependency in the root `pubspec.yaml`; no global activation required
 
 ## Commands
