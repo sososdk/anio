@@ -46,40 +46,6 @@ final class _DelayedCloseAsyncSource implements AsyncSource {
   Future<void> close() => closeGate.future;
 }
 
-/// A minimal UTF-16LE codec whose newline is two bytes wide.
-final class _Utf16LeEncoding extends Encoding {
-  @override
-  String get name => 'utf-16le-test';
-
-  @override
-  Converter<String, List<int>> get encoder => const _Utf16LeEncoder();
-
-  @override
-  Converter<List<int>, String> get decoder => const _Utf16LeDecoder();
-}
-
-final class _Utf16LeEncoder extends Converter<String, List<int>> {
-  const _Utf16LeEncoder();
-
-  @override
-  Uint8List convert(String input) => Uint8List.fromList([
-        for (final unit in input.codeUnits) ...[
-          unit & 0xFF,
-          (unit >> 8) & 0xFF,
-        ],
-      ]);
-}
-
-final class _Utf16LeDecoder extends Converter<List<int>, String> {
-  const _Utf16LeDecoder();
-
-  @override
-  String convert(List<int> bytes) => String.fromCharCodes([
-        for (var i = 0; i + 1 < bytes.length; i += 2)
-          bytes[i] | (bytes[i + 1] << 8),
-      ]);
-}
-
 final class _SyncSink implements Sink {
   final Buffer data = Buffer();
   int flushCount = 0;
@@ -141,9 +107,9 @@ void main() {
       final source = _SyncSource(Buffer()..writeString('first\nsecond'));
       final buffered = source.buffer();
       expect(buffered, isA<RealBufferedSource>());
-      expect(buffered.readLine(), 'first');
-      expect(buffered.readLine(), 'second');
-      expect(buffered.readLine(), isNull);
+      expect(buffered.readUtf8Line(), 'first');
+      expect(buffered.readUtf8Line(), 'second');
+      expect(buffered.readUtf8Line(), isNull);
     });
 
     test('Sink.buffer returns RealBufferedSink and delegates', () {
@@ -201,15 +167,11 @@ void main() {
       buffer.writeString('café', encoding: latin1);
       expect(buffer.readString(encoding: latin1), 'café');
 
-      buffer
-        ..writeByte(0xE9)
-        ..writeByte(0x0A);
-      expect(buffer.readLine(encoding: latin1), 'é');
+      buffer.writeString('é\n');
+      expect(buffer.readUtf8Line(), 'é');
 
-      buffer
-        ..writeByte(0xE8)
-        ..writeByte(0x0A);
-      expect(buffer.readLineStrict(encoding: latin1, limit: 1), 'è');
+      buffer.writeString('è\n');
+      expect(buffer.readUtf8LineStrict(limit: 2), 'è');
     });
 
     test('empty rangeEquals rejects offsets beyond the end', () {
@@ -243,39 +205,6 @@ void main() {
       expect(source.rangeEquals(3, ByteString.empty, byteCount: 0), isTrue);
       expect(source.rangeEquals(4, ByteString.empty, byteCount: 0), isFalse);
     });
-
-    test('line reads reject encodings without a single-byte newline', () async {
-      final encoding = _Utf16LeEncoding();
-      Uint8List bytes(String text) => Uint8List.fromList(encoding.encode(text));
-      expect(bytes('\n'), [0x0A, 0x00]);
-      final data = Buffer()..writeBytes(bytes('a\nb\n'));
-      expect(() => data.readLine(encoding: encoding), throwsArgumentError);
-      expect(
-        () => data.readLineStrict(encoding: encoding),
-        throwsArgumentError,
-      );
-      expect(data.length, 8);
-      expect(data.readString(encoding: encoding), 'a\nb\n');
-
-      final source =
-          _SyncSource(Buffer()..writeBytes(bytes('a\nb\n'))).buffer();
-      expect(() => source.readLine(encoding: encoding), throwsArgumentError);
-      expect(
-        () => source.readLineStrict(encoding: encoding),
-        throwsArgumentError,
-      );
-
-      final asyncSource =
-          _AsyncSource(Buffer()..writeBytes(bytes('a\nb\n'))).buffer();
-      await expectLater(
-        asyncSource.readLine(encoding: encoding),
-        throwsArgumentError,
-      );
-      await expectLater(
-        asyncSource.readLineStrict(encoding: encoding),
-        throwsArgumentError,
-      );
-    });
   });
 
   group('Asynchronous interfaces', () {
@@ -300,9 +229,9 @@ void main() {
       final source = _AsyncSource(Buffer()..writeString('first\nsecond'));
       final buffered = source.buffer();
       expect(buffered, isA<RealAsyncBufferedSource>());
-      expect(await buffered.readLine(), 'first');
-      expect(await buffered.readLine(), 'second');
-      expect(await buffered.readLine(), isNull);
+      expect(await buffered.readUtf8Line(), 'first');
+      expect(await buffered.readUtf8Line(), 'second');
+      expect(await buffered.readUtf8Line(), isNull);
     });
 
     test('AsyncSink.buffer returns RealAsyncBufferedSink', () async {
@@ -328,21 +257,17 @@ void main() {
       final stringFuture = source.readString(byteCount: 4);
       expect(stringFuture, isA<Future<String>>());
       expect(await stringFuture, 'irst');
-      expect(await source.readLine(), '');
-      expect(await source.readLine(), 'second');
+      expect(await source.readUtf8Line(), '');
+      expect(await source.readUtf8Line(), 'second');
       expect(await source.readString(), 'rest');
     });
 
-    test('AsyncBufferedSource line helpers honor encoding', () async {
-      final buffer = Buffer()
-        ..writeByte(0xE9)
-        ..writeByte(0x0A)
-        ..writeByte(0xE8)
-        ..writeByte(0x0A);
+    test('AsyncBufferedSource line helpers decode UTF-8', () async {
+      final buffer = Buffer()..writeString('é\nè\n');
       final source = _AsyncSource(buffer).buffer();
-      expect(await source.readLine(encoding: latin1), 'é');
+      expect(await source.readUtf8Line(), 'é');
       expect(
-        await source.readLineStrict(encoding: latin1, limit: 1),
+        await source.readUtf8LineStrict(limit: 2),
         'è',
       );
     });

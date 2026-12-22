@@ -314,18 +314,17 @@ final class RealAsyncBufferedSource
   }
 
   @override
-  Future<String?> readLine({convert.Encoding encoding = convert.utf8}) async {
-    _checkLineEncoding(encoding);
+  Future<String?> readUtf8Line() async {
     checkOpen();
     return _queueRead<String?>(() async {
       var searchFrom = 0;
       while (true) {
         final newline = _buffer.indexOf(0x0A, fromIndex: searchFrom);
-        if (newline != -1) return _consumeLine(newline, encoding);
+        if (newline != -1) return _consumeLine(newline);
         final before = _buffer.length;
         final result = await _readFromSource();
         if (result == -1) {
-          if (_buffer.isNotEmpty) return _decodeString(encoding);
+          if (_buffer.isNotEmpty) return _decodeString(convert.utf8);
           return null;
         }
         searchFrom = before;
@@ -334,11 +333,7 @@ final class RealAsyncBufferedSource
   }
 
   @override
-  Future<String> readLineStrict({
-    convert.Encoding encoding = convert.utf8,
-    int? limit,
-  }) async {
-    _checkLineEncoding(encoding);
+  Future<String> readUtf8LineStrict({int? limit}) async {
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
     checkOpen();
     return _queueRead(() async {
@@ -353,13 +348,13 @@ final class RealAsyncBufferedSource
           fromIndex: searchFrom,
           toIndex: searchEnd,
         );
-        if (newline != -1) return _consumeLine(newline, encoding);
+        if (newline != -1) return _consumeLine(newline);
         if (scanLength != null) {
           if (_buffer.length >= scanLength) {
             if (await _requestNow(scanLength + 1) &&
                 _buffer._byteAt(limit!) == 0x0D &&
                 _buffer._byteAt(scanLength) == 0x0A) {
-              return _consumeLine(scanLength, encoding);
+              return _consumeLine(scanLength);
             }
             _throwLineNotFound(limit);
           }
@@ -373,13 +368,13 @@ final class RealAsyncBufferedSource
     });
   }
 
-  String _consumeLine(int newline, convert.Encoding encoding) {
+  String _consumeLine(int newline) {
     if (newline > 0 && _buffer._byteAt(newline - 1) == 0x0D) {
-      final result = _decodeString(encoding, newline - 1);
+      final result = _decodeString(convert.utf8, newline - 1);
       _buffer.skip(2);
       return result;
     }
-    final result = _decodeString(encoding, newline);
+    final result = _decodeString(convert.utf8, newline);
     _buffer.skip(1);
     return result;
   }

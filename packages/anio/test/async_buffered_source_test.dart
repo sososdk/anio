@@ -230,19 +230,20 @@ void main() {
           isFalse);
     });
 
-    test('readLine and strict', () async {
+    test('readUtf8Line and strict', () async {
       final source = asyncBufferedUtf8('a\nb\r\nc', maxChunk: 1);
-      expect(await source.readLine(), 'a');
-      expect(await source.readLine(), 'b');
-      expect(await source.readLine(), 'c');
-      expect(await source.readLine(), isNull);
+      expect(await source.readUtf8Line(), 'a');
+      expect(await source.readUtf8Line(), 'b');
+      expect(await source.readUtf8Line(), 'c');
+      expect(await source.readUtf8Line(), isNull);
 
       final strict = asyncBufferedUtf8('a\nb');
-      expect(await strict.readLineStrict(), 'a');
-      await expectLater(strict.readLineStrict(), throwsA(isA<EOFException>()));
+      expect(await strict.readUtf8LineStrict(), 'a');
+      await expectLater(
+          strict.readUtf8LineStrict(), throwsA(isA<EOFException>()));
       final limited = asyncBufferedUtf8('abcdef');
       await expectLater(
-          limited.readLineStrict(limit: 3), throwsA(isA<EOFException>()));
+          limited.readUtf8LineStrict(limit: 3), throwsA(isA<EOFException>()));
       expect(await limited.readString(byteCount: 3), 'abc');
     });
 
@@ -290,10 +291,10 @@ void main() {
       expect(sink.data.readString(), 'abc');
     });
 
-    test('readLineStrict handles CRLF across chunks and limits', () async {
+    test('readUtf8LineStrict handles CRLF across chunks and limits', () async {
       final source = asyncBufferedUtf8('abc\r\ndef\n', maxChunk: 1);
-      expect(await source.readLineStrict(limit: 3), 'abc');
-      expect(await source.readLineStrict(limit: 3), 'def');
+      expect(await source.readUtf8LineStrict(limit: 3), 'abc');
+      expect(await source.readUtf8LineStrict(limit: 3), 'def');
     });
 
     test('readUtf8CodePoint handles malformed and truncated input', () async {

@@ -8,7 +8,7 @@
   - Asynchronous: `AsyncSource`, `AsyncSink`, `AsyncBufferedSource`, `AsyncBufferedSink`, `RealAsyncBufferedSource`, `RealAsyncBufferedSink`.
 - `Buffer` implements `BufferedSource` and `BufferedSink` (and transitively `Source`/`Sink`) with synchronous in-memory operations. `Buffer.length` and `ByteString.length` report the number of bytes, matching `List.length`.
 - Buffered sinks automatically write complete 8 KiB segments to the underlying sink; partial segments remain buffered until `emit`, `emitCompleteSegments`, `flush`, or `close`.
-- Added `readString`/`writeString` with optional `Encoding` (UTF-8 by default), `readLine`/`readLineStrict` with optional `Encoding` and `limit`, and retained UTF-8 code point helpers.
+- Added `readString`/`writeString` with optional `Encoding` (UTF-8 by default), `readUtf8Line`/`readUtf8LineStrict` for UTF-8 lines with optional `limit`, and retained UTF-8 code point helpers.
 - Integer read/write methods accept an optional `Endian` argument (big-endian by default) and use signed byte semantics.
 - Added `Stream<List<int>>` and `StreamSink<List<int>>` adapters, synchronous and asynchronous forwarding/hashing wrappers, and `blackholeSink()` / `asyncBlackholeSink()`.
 - Added the `CloseGuard` mixin with `isClosed`, `checkOpen`, `beginClose`, `markClosed`, and `closeOnce` for sharing close-state bookkeeping in custom sources, sinks, and adapters; the state-changing helpers are annotated `@protected`.
@@ -16,7 +16,6 @@
 - Added incremental MD5, SHA-1, SHA-256, SHA-512, and HMAC hashing, plus convenience hash helpers on `ByteString` and `Buffer`.
 - Added `readFully`/`readFullyInto`, `ByteString.copyInto`, constant-time equality, lenient Base64/hex decoding, and debug `toString` formatting.
 - `rangeEquals` returns `false` for out-of-range arguments on `ByteString`, `Buffer`, and buffered sources, including empty ranges that start past the end.
-- `readLine`/`readLineStrict` accept ASCII-compatible `Encoding`s only and throw an `ArgumentError` for others.
 - `RealAsyncBufferedSource` and `RealAsyncBufferedSink` serialize overlapping calls; closing a buffered source does not wait for reads in progress.
 - `Sink.write` and `AsyncSink.write` leave every byte they do not accept in the source, so buffered sinks can retry failed writes.
 - Hashing sinks hash only bytes accepted by their delegate sink, so retrying a failed write produces the correct digest.

@@ -21,9 +21,8 @@ writes, stream adapters, and incremental hashing.
   complete 8 KiB segments to the underlying sink. Use `emit`, `emitCompleteSegments`,
   `flush`, or `close` to write any remaining partial segment.
 - **String helpers** — `readString`/`writeString` accept an optional
-  `Encoding` (UTF-8 by default); `readLine` and `readLineStrict` also accept an
-  ASCII-compatible `Encoding` such as UTF-8, ASCII, or Latin-1; UTF-8 code
-  point helpers remain available.
+  `Encoding` (UTF-8 by default); `readUtf8Line` and `readUtf8LineStrict` read
+  UTF-8 lines; UTF-8 code point helpers remain available.
 - **Adapters and wrappers** — `Stream<List<int>>` and `StreamSink<List<int>>`
   adapters, synchronous and asynchronous forwarding/hashing wrappers, and
   blackhole sinks.
@@ -94,7 +93,7 @@ class MySyncSource implements Source {
 
 final source = MySyncSource().buffer();
 while (true) {
-  final line = source.readLine();
+  final line = source.readUtf8Line();
   if (line == null) break;
   print(line);
 }
@@ -119,7 +118,7 @@ class MyAsyncSource implements AsyncSource {
 
 final source = MyAsyncSource().buffer();
 while (true) {
-  final line = await source.readLine();
+  final line = await source.readUtf8Line();
   if (line == null) break;
   print(line);
 }
@@ -138,14 +137,14 @@ final source = Stream<List<int>>.fromIterable([
 ]).asSource().buffer();
 
 while (true) {
-  final line = await source.readLine();
+  final line = await source.readUtf8Line();
   if (line == null) break;
   print(line);
 }
 
 // Explicit encoding and strict line limits.
 final text = await source.readString(encoding: latin1, byteCount: 10);
-final strictLine = await source.readLineStrict(encoding: latin1, limit: 80);
+final strictLine = await source.readUtf8LineStrict(limit: 80);
 ```
 
 ### Writing to a stream
@@ -292,9 +291,8 @@ run.
 - `ByteString[i]` and `Buffer[i]` return unsigned bytes (`0..255`), matching
   `Iterable<int>` iteration and `toByteArray()`. `readByte()` returns a signed
   byte (`-128..127`).
-- `readLine` and `readLineStrict` look for `\n` and `\r\n` as single bytes.
-  They throw an `ArgumentError` for encodings that encode these differently,
-  such as UTF-16.
+- `readUtf8Line` and `readUtf8LineStrict` decode UTF-8 only; use `readString`
+  for other encodings.
 - Read from the raw `AsyncSource` returned by `Stream.asSource()` one call at
   a time. Use `.buffer()` when calls may overlap; the buffered source runs them
   in order.

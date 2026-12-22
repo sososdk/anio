@@ -393,20 +393,20 @@ void main() {
       expect(target.sublist(0, 3), [97, 98, 99]);
     });
 
-    test('readLine and strict', () {
+    test('readUtf8Line and strict', () {
       final buffer = Buffer()..writeString('a\nb\r\nc');
-      expect(buffer.readLine(), 'a');
-      expect(buffer.readLine(), 'b');
-      expect(buffer.readLine(), 'c');
-      expect(buffer.readLine(), isNull);
+      expect(buffer.readUtf8Line(), 'a');
+      expect(buffer.readUtf8Line(), 'b');
+      expect(buffer.readUtf8Line(), 'c');
+      expect(buffer.readUtf8Line(), isNull);
 
       final strict = Buffer()..writeString('a\nb');
-      expect(strict.readLineStrict(), 'a');
-      expect(() => strict.readLineStrict(), throwsA(isA<EOFException>()));
+      expect(strict.readUtf8LineStrict(), 'a');
+      expect(() => strict.readUtf8LineStrict(), throwsA(isA<EOFException>()));
 
       final limited = Buffer()..writeString('abcdef');
-      expect(
-          () => limited.readLineStrict(limit: 3), throwsA(isA<EOFException>()));
+      expect(() => limited.readUtf8LineStrict(limit: 3),
+          throwsA(isA<EOFException>()));
     });
 
     test('indexOfBytes and indexOfElement', () {

@@ -15,28 +15,6 @@ Uint8List _copyBufferPrefix(Buffer source, int byteCount) {
   return bytes;
 }
 
-/// Throws an [ArgumentError] unless [encoding] encodes `\n` as the single
-/// byte `0x0A` and `\r\n` as the bytes `0x0D 0x0A`.
-///
-/// Line reads locate line terminators by scanning for these bytes, so they
-/// support ASCII-compatible encodings such as UTF-8, ASCII, and Latin-1 only.
-void _checkLineEncoding(convert.Encoding encoding) {
-  final newline = encoding.encode('\n');
-  final crlf = encoding.encode('\r\n');
-  if (newline.length == 1 &&
-      newline[0] == 0x0A &&
-      crlf.length == 2 &&
-      crlf[0] == 0x0D &&
-      crlf[1] == 0x0A) {
-    return;
-  }
-  throw ArgumentError.value(
-    encoding,
-    'encoding',
-    'must encode "\\n" as the single byte 0x0A and "\\r\\n" as 0x0D 0x0A',
-  );
-}
-
 const int _segmentingThreshold = 4096;
 
 final BigInt _maxLong = (BigInt.one << 63) - BigInt.one;
@@ -768,48 +746,35 @@ final class Buffer implements BufferedSource, BufferedSink {
         : encoding.decode(bytes);
   }
 
-  /// Reads one line, or returns `null` at end of input.
+  /// Reads one UTF-8 encoded line, or returns `null` at end of input.
   ///
   /// A line ends with `\n`, `\r\n`, or the end of the buffer. The line
   /// terminator is consumed and not included in the result.
-  ///
-  /// [encoding] must be ASCII-compatible: `\n` must encode to the single byte
-  /// `0x0A` and `\r\n` to `0x0D 0x0A`. UTF-8, ASCII, and Latin-1 qualify;
-  /// other encodings throw an [ArgumentError].
   @override
-  String? readLine({convert.Encoding encoding = convert.utf8}) {
-    _checkLineEncoding(encoding);
+  String? readUtf8Line() {
     final newline = indexOf(0x0A);
-    if (newline != -1) return _readLineAt(newline, encoding);
+    if (newline != -1) return _readUtf8LineAt(newline);
     if (_size == 0) return null;
-    final bytes = readByteArray();
-    return encoding is convert.Utf8Codec
-        ? ByteString.of(bytes).utf8()
-        : encoding.decode(bytes);
+    return readByteString().utf8();
   }
 
-  /// Reads one line terminated by `\n`, throwing an [EOFException] if no
-  /// newline is found.
+  /// Reads one UTF-8 encoded line terminated by `\n`, throwing an
+  /// [EOFException] if no newline is found.
   ///
   /// When [limit] is provided, the line content may contain at most [limit]
-  /// bytes before the terminator. [encoding] must be ASCII-compatible, as
-  /// described in [readLine].
+  /// bytes before the terminator.
   @override
-  String readLineStrict({
-    convert.Encoding encoding = convert.utf8,
-    int? limit,
-  }) {
-    _checkLineEncoding(encoding);
+  String readUtf8LineStrict({int? limit}) {
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
     final scanLength = limit == null ? null : limit + 1;
     final searchEnd = scanLength == null ? _size : _min(_size, scanLength);
     final newline = indexOf(0x0A, fromIndex: 0, toIndex: searchEnd);
-    if (newline != -1) return _readLineAt(newline, encoding);
+    if (newline != -1) return _readUtf8LineAt(newline);
     if (limit != null &&
         scanLength! < _size &&
         _byteAt(scanLength - 1) == 0x0D &&
         _byteAt(scanLength) == 0x0A) {
-      return _readLineAt(scanLength, encoding);
+      return _readUtf8LineAt(scanLength);
     }
     final shownLimit = limit == null ? _size : _min(_size, limit);
     throw EOFException(
@@ -847,19 +812,15 @@ final class Buffer implements BufferedSource, BufferedSink {
     _readInto(sink, 0, sink.length);
   }
 
-  String _readLineAt(int newline, convert.Encoding encoding) {
+  String _readUtf8LineAt(int newline) {
     if (newline > 0 && _byteAt(newline - 1) == 0x0D) {
       final bytes = readByteArray(byteCount: newline - 1);
       skip(2);
-      return encoding is convert.Utf8Codec
-          ? ByteString.of(bytes).utf8()
-          : encoding.decode(bytes);
+      return ByteString.of(bytes).utf8();
     }
     final bytes = readByteArray(byteCount: newline);
     skip(1);
-    return encoding is convert.Utf8Codec
-        ? ByteString.of(bytes).utf8()
-        : encoding.decode(bytes);
+    return ByteString.of(bytes).utf8();
   }
 
   /// Reads one UTF-8 code point.

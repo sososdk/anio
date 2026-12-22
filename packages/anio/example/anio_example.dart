@@ -19,7 +19,7 @@ Future<void> main() async {
     'ond line\n'.codeUnits,
   ]).asSource().buffer();
   while (true) {
-    final line = await source.readLine();
+    final line = await source.readUtf8Line();
     if (line == null) break;
     stdout.writeln('line: $line');
   }

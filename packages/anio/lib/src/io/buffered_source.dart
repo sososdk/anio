@@ -73,24 +73,18 @@ abstract interface class BufferedSource implements Source {
     int? byteCount,
   });
 
-  /// Reads one line, or returns `null` at end of input.
+  /// Reads one UTF-8 encoded line, or returns `null` at end of input.
   ///
-  /// A line ends with `\n`, `\r\n`, or the end of input. [encoding] must be
-  /// ASCII-compatible: `\n` must encode to the single byte `0x0A` and `\r\n`
-  /// to `0x0D 0x0A`. UTF-8, ASCII, and Latin-1 qualify; other encodings throw
-  /// an [ArgumentError].
-  String? readLine({convert.Encoding encoding = convert.utf8});
+  /// A line ends with `\n`, `\r\n`, or the end of input. The line terminator
+  /// is consumed and not included in the result.
+  String? readUtf8Line();
 
-  /// Reads one line terminated by `\n`, throwing an [EOFException] when no
-  /// terminator is found.
+  /// Reads one UTF-8 encoded line terminated by `\n`, throwing an
+  /// [EOFException] when no terminator is found.
   ///
   /// When [limit] is provided, the line content may contain at most [limit]
-  /// bytes before the terminator. [encoding] must be ASCII-compatible, as
-  /// described in [readLine].
-  String readLineStrict({
-    convert.Encoding encoding = convert.utf8,
-    int? limit,
-  });
+  /// bytes before the terminator.
+  String readUtf8LineStrict({int? limit});
 
   /// Reads one UTF-8 code point.
   int readUtf8CodePoint();

@@ -149,12 +149,12 @@ void main() {
       expect(source.readString(), 'abc');
     });
 
-    test('readLine handles long single-byte chunks', () {
+    test('readUtf8Line handles long single-byte chunks', () {
       const lineLength = 50000;
       final data = Buffer()..writeString('${'a' * lineLength}\r\nnext\n');
       final buffered = _SlowSyncSource(data, maxChunk: 1).buffer();
-      expect(buffered.readLine(), 'a' * lineLength);
-      expect(buffered.readLineStrict(), 'next');
+      expect(buffered.readUtf8Line(), 'a' * lineLength);
+      expect(buffered.readUtf8LineStrict(), 'next');
     });
   });
 

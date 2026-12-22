@@ -153,7 +153,7 @@ void main() {
       final source = controller.stream.asSource().buffer();
       final first = source.readByte();
       final second = source.readByte();
-      final third = source.readLine();
+      final third = source.readUtf8Line();
       final fourth = source.readByte();
       controller.add([1, 2]);
       controller.add('3\n4'.codeUnits);
@@ -194,12 +194,12 @@ void main() {
       await expectLater(buffered.readByte(), throwsStateError);
     });
 
-    test('readLine handles long single-byte chunks', () async {
+    test('readUtf8Line handles long single-byte chunks', () async {
       const lineLength = 12000;
       final data = Buffer()..writeString('${'a' * lineLength}\r\nnext\n');
       final buffered = _SlowAsyncSource(data, maxChunk: 1).buffer();
-      expect(await buffered.readLine(), 'a' * lineLength);
-      expect(await buffered.readLineStrict(), 'next');
+      expect(await buffered.readUtf8Line(), 'a' * lineLength);
+      expect(await buffered.readUtf8LineStrict(), 'next');
     });
 
     test('readAll reads one segment at a time', () async {

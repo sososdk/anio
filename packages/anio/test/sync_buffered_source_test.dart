@@ -259,37 +259,37 @@ void main() {
           isTrue);
     });
 
-    test('readLine', () {
+    test('readUtf8Line', () {
       final source = bufferedUtf8('a\nb\r\nc', chunk: 1);
-      expect(source.readLine(), 'a');
-      expect(source.readLine(), 'b');
-      expect(source.readLine(), 'c');
-      expect(source.readLine(), isNull);
+      expect(source.readUtf8Line(), 'a');
+      expect(source.readUtf8Line(), 'b');
+      expect(source.readUtf8Line(), 'c');
+      expect(source.readUtf8Line(), isNull);
     });
 
-    test('readLineStrict', () {
+    test('readUtf8LineStrict', () {
       final source = bufferedUtf8('a\nb');
-      expect(source.readLineStrict(), 'a');
-      expect(() => source.readLineStrict(), throwsA(isA<EOFException>()));
+      expect(source.readUtf8LineStrict(), 'a');
+      expect(() => source.readUtf8LineStrict(), throwsA(isA<EOFException>()));
       final source2 = bufferedUtf8('\n');
-      expect(source2.readLineStrict(), '');
+      expect(source2.readUtf8LineStrict(), '');
       final source3 = bufferedUtf8('abcdef');
-      expect(
-          () => source3.readLineStrict(limit: 3), throwsA(isA<EOFException>()));
+      expect(() => source3.readUtf8LineStrict(limit: 3),
+          throwsA(isA<EOFException>()));
       expect(source3.readString(byteCount: 3), 'abc');
     });
 
-    test('readLineStrict limit with CRLF', () {
+    test('readUtf8LineStrict limit with CRLF', () {
       final source = bufferedUtf8('abc\r\ndef\n');
-      expect(source.readLineStrict(limit: 3), 'abc');
-      expect(source.readLineStrict(limit: 3), 'def');
+      expect(source.readUtf8LineStrict(limit: 3), 'abc');
+      expect(source.readUtf8LineStrict(limit: 3), 'def');
     });
 
-    test('readLineStrict non-positive limit', () {
+    test('readUtf8LineStrict non-positive limit', () {
       final source = bufferedUtf8('abc');
-      expect(() => source.readLineStrict(limit: -1), throwsRangeError);
-      expect(
-          () => source.readLineStrict(limit: 0), throwsA(isA<EOFException>()));
+      expect(() => source.readUtf8LineStrict(limit: -1), throwsRangeError);
+      expect(() => source.readUtf8LineStrict(limit: 0),
+          throwsA(isA<EOFException>()));
     });
 
     test('readUtf8CodePoint', () {
