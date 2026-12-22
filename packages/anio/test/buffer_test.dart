@@ -10,13 +10,13 @@ void main() {
     test('read and write UTF-8', () {
       final buffer = Buffer();
       buffer.writeString('ab');
-      expect(buffer.size, 2);
+      expect(buffer.length, 2);
       buffer.writeString('cdef');
-      expect(buffer.size, 6);
+      expect(buffer.length, 6);
       expect(buffer.readString(byteCount: 4), 'abcd');
-      expect(buffer.size, 2);
+      expect(buffer.length, 2);
       expect(buffer.readString(byteCount: 2), 'ef');
-      expect(buffer.size, 0);
+      expect(buffer.length, 0);
       expect(
           () => buffer.readString(byteCount: 1), throwsA(isA<EOFException>()));
     });
@@ -52,15 +52,15 @@ void main() {
       expect(buffer.readString(byteCount: 10002), 'c${'d' * 10000}e');
       expect(buffer.readString(byteCount: 24998), 'e' * 24998);
       expect(buffer.readString(byteCount: 50001), 'e${'f' * 50000}');
-      expect(buffer.size, 0);
+      expect(buffer.length, 0);
     });
 
     test('write and read across segments', () {
       final sink = Buffer()..writeString('a' * 10);
       final source = Buffer()..writeString('b' * 15);
       expect(source.read(sink, 10), 10);
-      expect(sink.size, 20);
-      expect(source.size, 5);
+      expect(sink.length, 20);
+      expect(source.length, 5);
       expect(sink.readString(byteCount: 20), '${'a' * 10}${'b' * 10}');
     });
 
@@ -68,8 +68,8 @@ void main() {
       final sink = Buffer()..writeString('a' * 10);
       final source = Buffer()..writeString('b' * 20);
       expect(source.read(sink, 25), 20);
-      expect(sink.size, 30);
-      expect(source.size, 0);
+      expect(sink.length, 30);
+      expect(source.length, 0);
       expect(sink.readString(), '${'a' * 10}${'b' * 20}');
     });
 
@@ -110,9 +110,9 @@ void main() {
       buffer.writeString('c');
       expect(buffer[0], 0x61);
       expect(buffer[0], 0x61);
-      expect(buffer[buffer.size - 1], 0x63);
-      expect(buffer[buffer.size - 2], 0x62);
-      expect(buffer[buffer.size - 3], 0x62);
+      expect(buffer[buffer.length - 1], 0x63);
+      expect(buffer[buffer.length - 2], 0x62);
+      expect(buffer[buffer.length - 3], 0x62);
       expect(() => Buffer()[0], throwsRangeError);
     });
 
@@ -164,7 +164,7 @@ void main() {
         ..writeString('c' * 8192);
       final sink = Buffer();
       expect(source.readAll(sink), 8192 * 3);
-      expect(source.size, 0);
+      expect(source.length, 0);
       expect(sink.readString(), '${'a' * 8192}${'b' * 8192}${'c' * 8192}');
     });
 
@@ -172,7 +172,7 @@ void main() {
       final source = Buffer()..writeString('a' * (8192 * 3));
       final sink = Buffer();
       expect(sink.writeAll(source), 8192 * 3);
-      expect(source.size, 0);
+      expect(source.length, 0);
       expect(sink.readString(), 'a' * (8192 * 3));
     });
 
@@ -224,16 +224,16 @@ void main() {
       final source = Buffer();
       final target = Buffer();
       source.copyTo(target);
-      expect(target.size, 0);
+      expect(target.length, 0);
       final nonEmpty = Buffer()..writeString('abc');
       nonEmpty.copyTo(Buffer());
       expect(nonEmpty.readString(), 'abc');
     });
 
-    test('snapshot reports accurate size', () {
+    test('snapshot reports accurate length', () {
       final buffer = Buffer();
       buffer.writeString('a' * 10);
-      expect(buffer.snapshot().size, 10);
+      expect(buffer.snapshot().length, 10);
       expect(buffer.snapshot(byteCount: 5).utf8(), 'aaaaa');
       expect(buffer.snapshot(byteCount: 0), ByteString.empty);
       expect(() => buffer.snapshot(byteCount: 11), throwsRangeError);
@@ -245,7 +245,7 @@ void main() {
       buffer
         ..clear()
         ..writeString('b' * 10000);
-      expect(snapshot.size, 10000);
+      expect(snapshot.length, 10000);
       expect(snapshot.utf8(), 'a' * 10000);
       expect(buffer.readString(), 'b' * 10000);
     });
@@ -265,7 +265,7 @@ void main() {
       final target = Uint8List(10000);
       buffer.readFullyInto(target);
       expect(target, data);
-      expect(buffer.size, 0);
+      expect(buffer.length, 0);
     });
 
     test('copy content is independent', () {
@@ -275,10 +275,10 @@ void main() {
         ..readString(byteCount: 100)
         ..writeString('tail');
       expect(copy.readString(), 'a' * 10000);
-      expect(copy.size, 0);
+      expect(copy.length, 0);
       copy.writeString('copy');
-      expect(copy.size, 4);
-      expect(original.size, 9904);
+      expect(copy.length, 4);
+      expect(original.length, 9904);
     });
 
     test('copy shares segments but is independent', () {
@@ -288,10 +288,10 @@ void main() {
       final a = Buffer()..writeString('a' * 10000);
       final b = a.copy();
       a.readString(byteCount: 100);
-      expect(b.size, 10000);
+      expect(b.length, 10000);
       b.writeString('tail');
-      expect(a.size, 9900);
-      expect(b.size, 10004);
+      expect(a.length, 9900);
+      expect(b.length, 10004);
     });
 
     test('completeSegmentByteCount', () {
@@ -484,7 +484,7 @@ void main() {
       buffer.writeBytes(bytes([5, 6, 7]));
       buffer.writeTo(sink);
       expect(sink.data.readByteArray(), [5, 6, 7]);
-      expect(buffer.size, 0);
+      expect(buffer.length, 0);
     });
   });
 }

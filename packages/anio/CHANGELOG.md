@@ -6,7 +6,7 @@
 - Split I/O into synchronous and asynchronous interfaces:
   - Synchronous: `Source`, `Sink`, `BufferedSource`, `BufferedSink`, `RealBufferedSource`, `RealBufferedSink`.
   - Asynchronous: `AsyncSource`, `AsyncSink`, `AsyncBufferedSource`, `AsyncBufferedSink`, `RealAsyncBufferedSource`, `RealAsyncBufferedSink`.
-- `Buffer` implements `BufferedSource` and `BufferedSink` (and transitively `Source`/`Sink`) with synchronous in-memory operations.
+- `Buffer` implements `BufferedSource` and `BufferedSink` (and transitively `Source`/`Sink`) with synchronous in-memory operations. `Buffer.length` and `ByteString.length` report the number of bytes, matching `List.length`.
 - Buffered sinks automatically write complete 8 KiB segments to the underlying sink; partial segments remain buffered until `emit`, `emitCompleteSegments`, `flush`, or `close`.
 - Added `readString`/`writeString` with optional `Encoding` (UTF-8 by default), `readLine`/`readLineStrict` with optional `Encoding` and `limit`, and retained UTF-8 code point helpers.
 - Integer read/write methods accept an optional `Endian` argument (big-endian by default) and use signed byte semantics.

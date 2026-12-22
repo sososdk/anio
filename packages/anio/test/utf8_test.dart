@@ -164,7 +164,7 @@ void main() {
         ..writeBytes(ByteString.decodeHex('e282').toByteArray());
       expect(
           () => truncated3.readUtf8CodePoint(), throwsA(isA<EOFException>()));
-      expect(truncated3.size, 2);
+      expect(truncated3.length, 2);
     });
 
     test('readString replaces malformed sequences', () {

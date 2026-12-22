@@ -13,7 +13,7 @@ final class RealBufferedSink with CloseGuard implements BufferedSink {
   Buffer get buffer => _buffer;
 
   void _emitAll() {
-    final count = _buffer.size;
+    final count = _buffer.length;
     if (count > 0) _sink.write(_buffer, count);
   }
 

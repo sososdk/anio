@@ -60,7 +60,7 @@ final class HashingSource implements Source {
 
   @override
   int read(Buffer sink, int byteCount) {
-    final before = sink.size;
+    final before = sink.length;
     final readCount = _source.read(sink, byteCount);
     if (readCount > 0) _hashRange(sink, before, before + readCount);
     return readCount;
@@ -132,7 +132,7 @@ final class AsyncHashingSource implements AsyncSource {
 
   @override
   Future<int> read(Buffer sink, int byteCount) async {
-    final before = sink.size;
+    final before = sink.length;
     final readCount = await _source.read(sink, byteCount);
     if (readCount > 0) _hashRange(sink, before, before + readCount);
     return readCount;

@@ -52,7 +52,7 @@ void main() {
       final data = Buffer()..writeString('abcdef');
       final buffered = _SlowSyncSource(data).buffer();
       expect(buffered.indexOf(0x65, toIndex: 4), -1);
-      expect(data.size, 2);
+      expect(data.length, 2);
     });
 
     test('require tracks buffer first', () {
@@ -60,8 +60,8 @@ void main() {
       final buffered = _SlowSyncSource(data, maxChunk: 8192).buffer();
       buffered.buffer.writeString('aa');
       buffered.require(2);
-      expect(buffered.buffer.size, 2);
-      expect(data.size, 2);
+      expect(buffered.buffer.length, 2);
+      expect(data.length, 2);
     });
 
     test('require includes buffer bytes', () {
@@ -78,8 +78,8 @@ void main() {
         ..writeString('b' * 8192);
       final buffered = _SlowSyncSource(data, maxChunk: 8192).buffer();
       buffered.require(2);
-      expect(data.size, 8192);
-      expect(buffered.buffer.size, 8192);
+      expect(data.length, 8192);
+      expect(buffered.buffer.length, 8192);
     });
 
     test('skip reads one segment at a time', () {
@@ -88,8 +88,8 @@ void main() {
         ..writeString('b' * 8192);
       final buffered = _SlowSyncSource(data, maxChunk: 8192).buffer();
       buffered.skip(2);
-      expect(data.size, 8192);
-      expect(buffered.buffer.size, 8190);
+      expect(data.length, 8192);
+      expect(buffered.buffer.length, 8190);
     });
 
     test('skip tracks buffer first', () {
@@ -97,8 +97,8 @@ void main() {
       final buffered = _SlowSyncSource(data, maxChunk: 8192).buffer();
       buffered.buffer.writeString('aa');
       buffered.skip(2);
-      expect(buffered.buffer.size, 0);
-      expect(data.size, 2);
+      expect(buffered.buffer.length, 0);
+      expect(data.length, 2);
     });
 
     test('operations after close', () {
@@ -130,9 +130,9 @@ void main() {
       final sink = Buffer();
       final buffered = _SlowSyncSource(data, maxChunk: 8192).buffer();
       expect(buffered.read(sink, 0), 0);
-      expect(sink.size, 0);
-      expect(buffered.buffer.size, 0);
-      expect(data.size, 3);
+      expect(sink.length, 0);
+      expect(buffered.buffer.length, 0);
+      expect(data.length, 3);
     });
 
     test('read zero bytes into byte array does not refill', () {
@@ -140,8 +140,8 @@ void main() {
       final target = Uint8List(1024);
       final buffered = _SlowSyncSource(data, maxChunk: 8192).buffer();
       expect(buffered.readInto(target, offset: 0, byteCount: 0), 0);
-      expect(buffered.buffer.size, 0);
-      expect(data.size, 3);
+      expect(buffered.buffer.length, 0);
+      expect(data.length, 3);
     });
 
     test('public RealBufferedSource wraps a source', () {
@@ -163,11 +163,11 @@ void main() {
       final sink = _RecordingSyncSink();
       final buffered = sink.buffer();
       buffered.writeString('a' * 8191);
-      expect(sink.data.size, 0);
+      expect(sink.data.length, 0);
       buffered.writeByte(0);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('emits multiple segments', () {
@@ -175,41 +175,41 @@ void main() {
       final buffered = sink.buffer();
       buffered.writeString('a' * (8192 * 4 - 1));
       expect(sink.writeSizes, [8192 * 3]);
-      expect(sink.data.size, 8192 * 3);
-      expect(buffered.buffer.size, 8191);
+      expect(sink.data.length, 8192 * 3);
+      expect(buffered.buffer.length, 8191);
     });
 
     test('flush and emit', () {
       final sink = _RecordingSyncSink();
       final buffered = sink.buffer();
       buffered.writeByte(0x61);
-      expect(sink.data.size, 0);
+      expect(sink.data.length, 0);
       buffered.flush();
-      expect(buffered.buffer.size, 0);
-      expect(sink.data.size, 1);
+      expect(buffered.buffer.length, 0);
+      expect(sink.data.length, 1);
       expect(sink.flushed, isTrue);
 
       buffered.writeString('abc');
-      expect(sink.data.size, 1);
+      expect(sink.data.length, 1);
       buffered.emit();
-      expect(sink.data.size, 4);
+      expect(sink.data.length, 4);
     });
 
     test('complete segments emitted and incomplete not', () {
       final sink = _RecordingSyncSink();
       final buffered = sink.buffer();
       buffered.writeString('a' * (8192 * 3));
-      expect(sink.data.size, 8192 * 3);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 8192 * 3);
+      expect(buffered.buffer.length, 0);
 
       final sink2 = _RecordingSyncSink();
       final buffered2 = sink2.buffer();
       buffered2.writeString('a' * (8192 * 3 - 1));
-      expect(sink2.data.size, 8192 * 2);
-      expect(buffered2.buffer.size, 8191);
+      expect(sink2.data.length, 8192 * 2);
+      expect(buffered2.buffer.length, 8191);
       buffered2.emitCompleteSegments();
-      expect(sink2.data.size, 8192 * 2);
-      expect(buffered2.buffer.size, 8191);
+      expect(sink2.data.length, 8192 * 2);
+      expect(buffered2.buffer.length, 8191);
     });
 
     test('close with exception when writing', () {
@@ -261,7 +261,7 @@ void main() {
       final buffered = sink.buffer();
       buffered.buffer.writeString('abc');
       expect(buffered.writeAll(Buffer()..writeString('def')), 3);
-      expect(buffered.buffer.size, 6);
+      expect(buffered.buffer.length, 6);
       expect(buffered.buffer.readString(), 'abcdef');
       expect(sink.writeSizes, isEmpty);
     });
@@ -270,7 +270,7 @@ void main() {
       final sink = _RecordingSyncSink();
       final buffered = sink.buffer();
       expect(buffered.writeAll(Buffer()), 0);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
       expect(sink.writeSizes, isEmpty);
     });
 
@@ -283,7 +283,7 @@ void main() {
       final buffered = sink.buffer();
       expect(buffered.writeAll(source), 8192 * 3);
       expect(sink.writeSizes, [8192, 8192, 8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('writeAll leaves partial tail buffered until emit', () {
@@ -292,10 +292,10 @@ void main() {
       final buffered = sink.buffer();
       expect(buffered.writeAll(source), 8200);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 8);
+      expect(buffered.buffer.length, 8);
       buffered.flush();
-      expect(sink.data.size, 8200);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 8200);
+      expect(buffered.buffer.length, 0);
     });
 
     test('writeFrom auto emits complete segments', () {
@@ -304,7 +304,7 @@ void main() {
       final buffered = sink.buffer();
       buffered.writeFrom(source, 8200);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 8);
+      expect(buffered.buffer.length, 8);
     });
 
     test('public RealBufferedSink wraps a sink', () {

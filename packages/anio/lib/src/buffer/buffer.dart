@@ -64,7 +64,7 @@ final class Buffer implements BufferedSource, BufferedSink {
   int _consumeVersion = 0;
 
   /// Number of readable bytes in this buffer.
-  int get size => _size;
+  int get length => _size;
 
   /// Whether this buffer contains no bytes.
   bool get isEmpty => _size == 0;
@@ -1334,8 +1334,8 @@ final class _BufferPeekSource with CloseGuard implements Source {
       );
     }
     if (byteCount == 0) return 0;
-    if (_pos >= _buffer.size) return -1;
-    final toCopy = _min(byteCount, _buffer.size - _pos);
+    if (_pos >= _buffer.length) return -1;
+    final toCopy = _min(byteCount, _buffer.length - _pos);
     _buffer.copyTo(sink, offset: _pos, byteCount: toCopy);
     _pos += toCopy;
     return toCopy;

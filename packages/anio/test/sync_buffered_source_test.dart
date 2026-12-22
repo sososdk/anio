@@ -361,7 +361,7 @@ void main() {
       final sink = Buffer();
       expect(source.read(sink, 1), -1);
       expect(source.read(sink, 0), 0);
-      expect(sink.size, 0);
+      expect(sink.length, 0);
     });
 
     test('indexOfBytes at segment boundary and no wrap-around', () {

@@ -145,11 +145,11 @@ void main() {
       final buffered = sink.buffer();
       await buffered.writeString('Hello, World!', start: 7, end: 12);
       await buffered.writeByte(0x21);
-      expect(sink.data.size, 0);
-      expect(buffered.buffer.size, 6);
+      expect(sink.data.length, 0);
+      expect(buffered.buffer.length, 6);
       await buffered.flush();
       expect(sink.data.readString(), 'World!');
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('write integers and endian', () async {
@@ -187,13 +187,13 @@ void main() {
       final sink = _RecordingAsyncSink();
       final buffered = sink.buffer();
       await buffered.writeString('a' * 8192);
-      expect(sink.data.size, 8192);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 8192);
+      expect(buffered.buffer.length, 0);
       await buffered.writeString('bc');
-      expect(buffered.buffer.size, 2);
+      expect(buffered.buffer.length, 2);
       await buffered.emitCompleteSegments();
-      expect(sink.data.size, 8192);
-      expect(buffered.buffer.size, 2);
+      expect(sink.data.length, 8192);
+      expect(buffered.buffer.length, 2);
       await buffered.flush();
       expect(sink.data.readString(), '${'a' * 8192}bc');
     });
@@ -205,8 +205,8 @@ void main() {
       buffered.buffer.writeString('a' * 8192);
       buffered.buffer.writeString('bc');
       await buffered.emitCompleteSegments();
-      expect(sink.data.size, 8192);
-      expect(buffered.buffer.size, 2);
+      expect(sink.data.length, 8192);
+      expect(buffered.buffer.length, 2);
       expect(buffered.buffer.readString(), 'bc');
     });
 
@@ -214,16 +214,16 @@ void main() {
       final sink = _RecordingAsyncSink();
       final buffered = sink.buffer();
       await buffered.writeString('a' * 8191);
-      expect(sink.data.size, 0);
-      expect(buffered.buffer.size, 8191);
+      expect(sink.data.length, 0);
+      expect(buffered.buffer.length, 8191);
       await buffered.writeByte(0x62);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
       await buffered.writeString('c');
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       await buffered.emit();
-      expect(sink.data.size, 8193);
+      expect(sink.data.length, 8193);
       expect(sink.data.readString(), '${'a' * 8191}bc');
     });
 
@@ -232,12 +232,12 @@ void main() {
       final buffered = sink.buffer();
       final source = Buffer()..writeString('a' * 8200);
       await buffered.write(source, 8200);
-      expect(source.size, 0);
+      expect(source.length, 0);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 8);
+      expect(buffered.buffer.length, 8);
       await buffered.flush();
-      expect(sink.data.size, 8200);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 8200);
+      expect(buffered.buffer.length, 0);
     });
 
     test('writeFrom auto emits complete segments', () async {
@@ -248,9 +248,9 @@ void main() {
       ]);
       await buffered.writeFrom(source, 8200);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 8);
+      expect(buffered.buffer.length, 8);
       await buffered.flush();
-      expect(sink.data.size, 8200);
+      expect(sink.data.length, 8200);
     });
 
     test('writeAll propagates source errors', () async {
@@ -282,11 +282,11 @@ void main() {
         buffered.writeString('a' * 8192),
         throwsStateError,
       );
-      expect(buffered.buffer.size, 8192);
+      expect(buffered.buffer.length, 8192);
       await buffered.flush();
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('failed flush retains bytes for retry', () async {
@@ -294,11 +294,11 @@ void main() {
       final buffered = sink.buffer();
       await buffered.writeString('abc');
       await expectLater(buffered.flush(), throwsStateError);
-      expect(buffered.buffer.size, 3);
+      expect(buffered.buffer.length, 3);
       expect(buffered.buffer.snapshot().utf8(), 'abc');
       await buffered.flush();
       expect(sink.data.readString(), 'abc');
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('writeAll runs in call order with writes and flush', () async {
@@ -320,7 +320,7 @@ void main() {
       expect(sink.writeSizes, [8192, 4]);
       expect(sink.data.readByteArray(byteCount: 8192), List.filled(8192, 97));
       expect(sink.data.readByteArray(), [1, 2, 3, 122]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('close waits for pending auto emission', () async {
@@ -334,7 +334,7 @@ void main() {
       expect(sink.closeCount, 0);
       gate.complete();
       await Future.wait([writeFuture, closeFuture]);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       expect(sink.closeCount, 1);
     });
 
@@ -358,11 +358,11 @@ void main() {
       final buffered = sink.buffer();
       await buffered.writeString('a' * (8192 * 4 - 1));
       expect(sink.writeSizes, [8192 * 3]);
-      expect(sink.data.size, 8192 * 3);
-      expect(buffered.buffer.size, 8191);
+      expect(sink.data.length, 8192 * 3);
+      expect(buffered.buffer.length, 8191);
       await buffered.flush();
-      expect(sink.data.size, 8192 * 4 - 1);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 8192 * 4 - 1);
+      expect(buffered.buffer.length, 0);
     });
 
     test('write integer at segment boundary', () async {
@@ -370,9 +370,9 @@ void main() {
       final buffered = sink.buffer();
       await buffered.writeString('a' * (8192 - 4));
       await buffered.writeInt(0x12345678);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
       sink.data.skip(8192 - 4);
       expect(sink.data.readInt(), 0x12345678);
 
@@ -380,9 +380,9 @@ void main() {
       final buffered2 = sink2.buffer();
       await buffered2.writeString('a' * (8192 - 2));
       await buffered2.writeInt(0x12345678);
-      expect(sink2.data.size, 8190);
+      expect(sink2.data.length, 8190);
       expect(sink2.writeSizes, [8190]);
-      expect(buffered2.buffer.size, 4);
+      expect(buffered2.buffer.length, 4);
       expect(sink2.data.readString(), 'a' * (8192 - 2));
       expect(buffered2.buffer.readByteArray(), [0x12, 0x34, 0x56, 0x78]);
     });
@@ -399,12 +399,12 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(completed, isFalse);
       expect(sink.writeSizes, [8192]);
-      expect(sink.data.size, 0);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 0);
+      expect(buffered.buffer.length, 0);
       gate.complete();
       await writeFuture;
       expect(completed, isTrue);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
     });
 
     test('concurrent writes preserve order through auto emission', () async {
@@ -423,7 +423,7 @@ void main() {
       gate2.complete();
       await Future.wait([write1, write2]);
       expect(sink.data.readString(), '${'a' * 8192}${'b' * 8192}');
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('async write buffers bytes', () async {
@@ -431,9 +431,9 @@ void main() {
       final buffered = sink.buffer();
       final source = Buffer()..writeString('abc');
       await buffered.write(source, 3);
-      expect(sink.data.size, 0);
-      expect(buffered.buffer.size, 3);
-      expect(source.size, 0);
+      expect(sink.data.length, 0);
+      expect(buffered.buffer.length, 3);
+      expect(source.length, 0);
       await buffered.flush();
       expect(sink.data.readString(), 'abc');
     });
@@ -446,7 +446,7 @@ void main() {
         [3, 4, 5],
       ]);
       await buffered.writeFrom(source, 5);
-      expect(buffered.buffer.size, 5);
+      expect(buffered.buffer.length, 5);
       await buffered.flush();
       expect(sink.data.readByteArray(), [1, 2, 3, 4, 5]);
     });
@@ -491,7 +491,7 @@ void main() {
       ]);
       expect(await buffered.writeAll(source), 9000);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 808);
+      expect(buffered.buffer.length, 808);
       await buffered.flush();
       expect(sink.data.readByteArray(), expected);
     });

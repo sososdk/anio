@@ -101,8 +101,8 @@ final class _StreamSinkAdapter with CloseGuard implements AsyncSink {
   @override
   Future<void> write(Buffer source, int byteCount) async {
     checkOpen();
-    if (byteCount < 0 || byteCount > source.size) {
-      throw RangeError.range(byteCount, 0, source.size, 'byteCount');
+    if (byteCount < 0 || byteCount > source.length) {
+      throw RangeError.range(byteCount, 0, source.length, 'byteCount');
     }
     if (byteCount == 0) return;
     // Copy the bytes first so that a rejected write leaves [source] intact.

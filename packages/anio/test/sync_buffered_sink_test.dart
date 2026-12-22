@@ -75,7 +75,7 @@ void main() {
       final sink = _RecordingSyncSink();
       final buffered = sink.buffer();
       buffered.writeBytes(bytes([1, 2, 3]));
-      expect(sink.data.size, 0);
+      expect(sink.data.length, 0);
       buffered.emit();
       expect(sink.data.readByteArray(), [1, 2, 3]);
     });
@@ -139,15 +139,15 @@ void main() {
       final sink = _RecordingSyncSink();
       final buffered = sink.buffer();
       buffered.writeString('a' * 8191);
-      expect(sink.data.size, 0);
+      expect(sink.data.length, 0);
       buffered.writeByte(0x62);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
       buffered.writeString('c');
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       buffered.emit();
-      expect(sink.data.size, 8193);
+      expect(sink.data.length, 8193);
       expect(sink.data.readString(), '${'a' * 8191}bc');
     });
 
@@ -156,10 +156,10 @@ void main() {
       final buffered = sink.buffer();
       buffered.writeString('a' * 8191);
       expect(sink.writeSizes, isEmpty);
-      expect(buffered.buffer.size, 8191);
+      expect(buffered.buffer.length, 8191);
       buffered.flush();
       expect(sink.writeSizes, [8191]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('write from buffer auto emits complete segments', () {
@@ -167,12 +167,12 @@ void main() {
       final buffered = sink.buffer();
       final source = Buffer()..writeString('a' * 8200);
       buffered.write(source, 8200);
-      expect(source.size, 0);
+      expect(source.length, 0);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 8);
+      expect(buffered.buffer.length, 8);
       buffered.flush();
-      expect(sink.data.size, 8200);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 8200);
+      expect(buffered.buffer.length, 0);
     });
 
     test('auto emits multiple complete segments', () {
@@ -180,11 +180,11 @@ void main() {
       final buffered = sink.buffer();
       buffered.writeString('a' * (8192 * 4 - 1));
       expect(sink.writeSizes, [8192 * 3]);
-      expect(sink.data.size, 8192 * 3);
-      expect(buffered.buffer.size, 8191);
+      expect(sink.data.length, 8192 * 3);
+      expect(buffered.buffer.length, 8191);
       buffered.flush();
-      expect(sink.data.size, 8192 * 4 - 1);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 8192 * 4 - 1);
+      expect(buffered.buffer.length, 0);
     });
 
     test('writeString and substring', () {
@@ -341,9 +341,9 @@ void main() {
       buffered
         ..writeString('a' * (8192 - 4))
         ..writeInt(0x12345678);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
       sink.data.skip(8192 - 4);
       expect(sink.data.readInt(), 0x12345678);
 
@@ -352,9 +352,9 @@ void main() {
       buffered2
         ..writeString('a' * (8192 - 2))
         ..writeInt(0x12345678);
-      expect(sink2.data.size, 8190);
+      expect(sink2.data.length, 8190);
       expect(sink2.writeSizes, [8190]);
-      expect(buffered2.buffer.size, 4);
+      expect(buffered2.buffer.length, 4);
       expect(sink2.data.readString(), 'a' * (8192 - 2));
       expect(buffered2.buffer.readByteArray(), [0x12, 0x34, 0x56, 0x78]);
     });

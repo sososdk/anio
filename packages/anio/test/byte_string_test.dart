@@ -8,9 +8,9 @@ Uint8List bytes(List<int> values) => Uint8List.fromList(values);
 
 void main() {
   group('ByteString', () {
-    test('get and size', () {
+    test('get and length', () {
       final actual = ByteString.encodeUtf8('abc');
-      expect(actual.size, 3);
+      expect(actual.length, 3);
       expect(actual.length, 3);
       expect(actual[0], 0x61);
       expect(actual[1], 0x62);
@@ -513,7 +513,7 @@ void main() {
       );
       buffer.writeBytes(source);
       final value = buffer.readByteString();
-      expect(value.size, 10000);
+      expect(value.length, 10000);
       expect(value[0], 0);
       expect(value[100], 100);
       expect(value[9000], 9000 % 256 >= 128 ? 9000 % 256 - 256 : 9000 % 256);

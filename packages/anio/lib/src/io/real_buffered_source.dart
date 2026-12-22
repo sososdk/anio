@@ -30,7 +30,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
       final readCount = _readFromSource();
       if (readCount == -1) return -1;
     }
-    final toRead = _min(byteCount, _buffer.size);
+    final toRead = _min(byteCount, _buffer.length);
     if (toRead == 0) return 0;
     return _buffer.read(sink, toRead);
   }
@@ -46,7 +46,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
   bool request(int byteCount) {
     RangeError.checkNotNegative(byteCount, 'byteCount');
     checkOpen();
-    while (_buffer.size < byteCount) {
+    while (_buffer.length < byteCount) {
       if (_readFromSource() == -1) return false;
     }
     return true;
@@ -89,7 +89,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
       final readCount = _readFromSource();
       if (readCount == -1) return -1;
     }
-    final toRead = _min(count, _buffer.size);
+    final toRead = _min(count, _buffer.length);
     if (toRead == 0) return 0;
     return _buffer.readInto(sink, offset: offset, byteCount: toRead);
   }
@@ -119,7 +119,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
         sink.write(_buffer, emitByteCount);
       }
     }
-    final remaining = _buffer.size;
+    final remaining = _buffer.length;
     if (remaining > 0) {
       total += remaining;
       sink.write(_buffer, remaining);
@@ -135,7 +135,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
       require(byteCount);
       sink.write(_buffer, byteCount);
     } on EOFException {
-      if (_buffer.isNotEmpty) sink.write(_buffer, _buffer.size);
+      if (_buffer.isNotEmpty) sink.write(_buffer, _buffer.length);
       rethrow;
     }
   }
@@ -147,7 +147,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
       require(sink.length);
       _drainInto(sink, sink.length);
     } on EOFException {
-      _drainInto(sink, _min(_buffer.size, sink.length));
+      _drainInto(sink, _min(_buffer.length, sink.length));
       rethrow;
     }
   }
@@ -226,7 +226,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
   }
 
   String _decodeString(convert.Encoding encoding, [int? byteCount]) {
-    final count = byteCount ?? _buffer.size;
+    final count = byteCount ?? _buffer.length;
     if (count == 0) return '';
     final bytes = _buffer.readByteArray(byteCount: count);
     return encoding is convert.Utf8Codec
@@ -257,7 +257,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
     while (true) {
       final newline = _buffer.indexOf(0x0A, fromIndex: searchFrom);
       if (newline != -1) return _consumeLine(newline, encoding);
-      final before = _buffer.size;
+      final before = _buffer.length;
       final result = _readFromSource();
       if (result == -1) {
         if (_buffer.isNotEmpty) return _decodeString(encoding);
@@ -278,8 +278,9 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
     final scanLength = limit == null ? null : limit + 1;
     var searchFrom = 0;
     while (true) {
-      final searchEnd =
-          scanLength == null ? _buffer.size : _min(_buffer.size, scanLength);
+      final searchEnd = scanLength == null
+          ? _buffer.length
+          : _min(_buffer.length, scanLength);
       final newline = _buffer.indexOf(
         0x0A,
         fromIndex: searchFrom,
@@ -287,7 +288,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
       );
       if (newline != -1) return _consumeLine(newline, encoding);
       if (scanLength != null) {
-        if (_buffer.size >= scanLength) {
+        if (_buffer.length >= scanLength) {
           if (request(scanLength + 1) &&
               _buffer._byteAt(limit!) == 0x0D &&
               _buffer._byteAt(scanLength) == 0x0A) {
@@ -297,7 +298,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
         }
         if (!request(scanLength)) _throwLineNotFound(limit);
       } else {
-        final before = _buffer.size;
+        final before = _buffer.length;
         if (!request(before + 1)) _throwLineNotFound(null);
         searchFrom = before;
       }
@@ -316,7 +317,8 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
   }
 
   Never _throwLineNotFound(int? limit) {
-    final shownLimit = limit == null ? _buffer.size : _min(_buffer.size, limit);
+    final shownLimit =
+        limit == null ? _buffer.length : _min(_buffer.length, limit);
     throw EOFException(
       '\\n not found: limit=$shownLimit '
       'content=${_buffer._previewHex(32, includeEllipsis: false)}…',
@@ -349,7 +351,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
         final result = _readFromSource();
         if (result == -1) throw const EOFException();
       }
-      final toSkip = _min(remaining, _buffer.size);
+      final toSkip = _min(remaining, _buffer.length);
       _buffer.skip(toSkip);
       remaining -= toSkip;
     }
@@ -369,7 +371,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
       final result =
           _buffer.indexOf(byte, fromIndex: fromIndex, toIndex: toIndex);
       if (result != -1) return result;
-      final lastBufferSize = _buffer.size;
+      final lastBufferSize = _buffer.length;
       if (toIndex != null && lastBufferSize >= toIndex) return -1;
       final read = _readFromSource();
       if (read == -1) return -1;
@@ -398,7 +400,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
       final result =
           _buffer.indexOfBytes(bytes, fromIndex: from, toIndex: toIndex);
       if (result != -1) return result;
-      final lastBufferSize = _buffer.size;
+      final lastBufferSize = _buffer.length;
       final nextFromIndex = lastBufferSize - bytes.length + 1;
       if (toIndex != null && nextFromIndex >= toIndex) return -1;
       if (!_isMatchPossibleByExpandingBuffer(bytes, from, toIndex)) {
@@ -415,8 +417,8 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
     int fromIndex,
     int? toIndex,
   ) {
-    if (toIndex == null || _buffer.size < toIndex) return true;
-    final size = _buffer.size;
+    if (toIndex == null || _buffer.length < toIndex) return true;
+    final size = _buffer.length;
     final begin = _max(1, size - toIndex + 1);
     final limit = _min(bytes.length, size - fromIndex + 1);
     for (var i = limit - 1; i >= begin; i--) {
@@ -438,7 +440,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
     while (true) {
       final result = _buffer.indexOfElement(targetBytes, fromIndex: fromIndex);
       if (result != -1) return result;
-      final lastSize = _buffer.size;
+      final lastSize = _buffer.length;
       final read = _readFromSource();
       if (read == -1) return -1;
       fromIndex = _max(fromIndex, lastSize);
@@ -510,7 +512,7 @@ final class _PeekSource with CloseGuard implements Source {
         'Peek source is invalid because upstream source was used',
       );
     }
-    final toCopy = _min(byteCount, buffer.size - _pos);
+    final toCopy = _min(byteCount, buffer.length - _pos);
     buffer.copyTo(sink, offset: _pos, byteCount: toCopy);
     _pos += toCopy;
     return toCopy;

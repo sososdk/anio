@@ -19,12 +19,12 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
 
   void _restore(Buffer out) {
     if (out.isEmpty) return;
-    if (_buffer.isNotEmpty) out.write(_buffer, _buffer.size);
-    _buffer.write(out, out.size);
+    if (_buffer.isNotEmpty) out.write(_buffer, _buffer.length);
+    _buffer.write(out, out.length);
   }
 
   Future<void> _emitNow() async {
-    final count = _buffer.size;
+    final count = _buffer.length;
     if (count == 0) return;
     final out = Buffer();
     out.write(_buffer, count);

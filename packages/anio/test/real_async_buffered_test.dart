@@ -107,7 +107,7 @@ void main() {
       final data = Buffer()..writeString('abcdef');
       final buffered = _SlowAsyncSource(data).buffer();
       expect(await buffered.indexOf(0x65, toIndex: 4), -1);
-      expect(data.size, 2);
+      expect(data.length, 2);
     });
 
     test('require tracks buffer first', () async {
@@ -115,8 +115,8 @@ void main() {
       final buffered = _SlowAsyncSource(data, maxChunk: 8192).buffer();
       buffered.buffer.writeString('aa');
       await buffered.require(2);
-      expect(buffered.buffer.size, 2);
-      expect(data.size, 2);
+      expect(buffered.buffer.length, 2);
+      expect(data.length, 2);
     });
 
     test('require reads one segment at a time', () async {
@@ -125,8 +125,8 @@ void main() {
         ..writeString('b' * 8192);
       final buffered = _SlowAsyncSource(data, maxChunk: 8192).buffer();
       await buffered.require(2);
-      expect(data.size, 8192);
-      expect(buffered.buffer.size, 8192);
+      expect(data.length, 8192);
+      expect(buffered.buffer.length, 8192);
     });
 
     test('skip tracks buffer first', () async {
@@ -134,8 +134,8 @@ void main() {
       final buffered = _SlowAsyncSource(data, maxChunk: 8192).buffer();
       buffered.buffer.writeString('aa');
       await buffered.skip(2);
-      expect(buffered.buffer.size, 0);
-      expect(data.size, 2);
+      expect(buffered.buffer.length, 0);
+      expect(data.length, 2);
     });
 
     test('operations after close', () async {
@@ -185,12 +185,12 @@ void main() {
       final readFuture = buffered.readAll(sink);
       await Future<void>.delayed(Duration.zero);
       await buffered.close();
-      expect(buffered.buffer.size, 3);
+      expect(buffered.buffer.length, 3);
       gate.complete();
       expect(await readFuture, 3);
       expect(sink.data.readString(), 'abc');
       await Future<void>.delayed(Duration.zero);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
       await expectLater(buffered.readByte(), throwsStateError);
     });
 
@@ -222,13 +222,13 @@ void main() {
       final sink = Buffer();
       final buffered = _SlowAsyncSource(data, maxChunk: 8192).buffer();
       expect(await buffered.read(sink, 0), 0);
-      expect(sink.size, 0);
-      expect(buffered.buffer.size, 0);
-      expect(data.size, 3);
+      expect(sink.length, 0);
+      expect(buffered.buffer.length, 0);
+      expect(data.length, 3);
       final target = Uint8List(1024);
       expect(await buffered.readInto(target, offset: 0, byteCount: 0), 0);
-      expect(buffered.buffer.size, 0);
-      expect(data.size, 3);
+      expect(buffered.buffer.length, 0);
+      expect(data.length, 3);
     });
 
     test('public RealAsyncBufferedSource wraps a source', () async {
@@ -244,15 +244,15 @@ void main() {
       final sink = _RecordingAsyncSink();
       final buffered = sink.buffer();
       await buffered.writeString('a' * 8191);
-      expect(sink.data.size, 0);
+      expect(sink.data.length, 0);
       await buffered.writeByte(0x62);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
       await buffered.writeString('c');
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
       await buffered.emit();
-      expect(sink.data.size, 8193);
+      expect(sink.data.length, 8193);
       expect(sink.data.readString(), '${'a' * 8191}bc');
     });
 
@@ -260,28 +260,28 @@ void main() {
       final sink = _RecordingAsyncSink();
       final buffered = sink.buffer();
       await buffered.writeString('a' * (8192 * 3 - 1));
-      expect(sink.data.size, 8192 * 2);
+      expect(sink.data.length, 8192 * 2);
       expect(sink.writeSizes, [8192 * 2]);
-      expect(buffered.buffer.size, 8191);
+      expect(buffered.buffer.length, 8191);
       await buffered.emitCompleteSegments();
-      expect(sink.data.size, 8192 * 2);
-      expect(buffered.buffer.size, 8191);
+      expect(sink.data.length, 8192 * 2);
+      expect(buffered.buffer.length, 8191);
     });
 
     test('flush and emit', () async {
       final sink = _RecordingAsyncSink();
       final buffered = sink.buffer();
       await buffered.writeByte(0x61);
-      expect(sink.data.size, 0);
+      expect(sink.data.length, 0);
       await buffered.flush();
-      expect(buffered.buffer.size, 0);
-      expect(sink.data.size, 1);
+      expect(buffered.buffer.length, 0);
+      expect(sink.data.length, 1);
       expect(sink.flushed, isTrue);
 
       await buffered.writeString('abc');
-      expect(sink.data.size, 1);
+      expect(sink.data.length, 1);
       await buffered.emit();
-      expect(sink.data.size, 4);
+      expect(sink.data.length, 4);
     });
 
     test('close propagates write and close errors', () async {
@@ -327,7 +327,7 @@ void main() {
       final buffered = sink.buffer();
       expect(await buffered.writeAll(_BufferAsyncSource(source)), 8192 * 3);
       expect(sink.writeSizes, [8192, 8192, 8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
     });
 
     test('writeAll leaves partial tail buffered until flush', () async {
@@ -336,10 +336,10 @@ void main() {
       final buffered = sink.buffer();
       expect(await buffered.writeAll(_BufferAsyncSource(source)), 8200);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 8);
+      expect(buffered.buffer.length, 8);
       await buffered.flush();
-      expect(sink.data.size, 8200);
-      expect(buffered.buffer.size, 0);
+      expect(sink.data.length, 8200);
+      expect(buffered.buffer.length, 0);
     });
 
     test('writeFrom auto emits complete segments', () async {
@@ -348,7 +348,7 @@ void main() {
       final buffered = sink.buffer();
       await buffered.writeFrom(_BufferAsyncSource(source), 8200);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 8);
+      expect(buffered.buffer.length, 8);
     });
 
     test('auto emission completes only after delegate write finishes',
@@ -364,11 +364,11 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(completed, isFalse);
       expect(sink.writeSizes, [8192]);
-      expect(buffered.buffer.size, 0);
+      expect(buffered.buffer.length, 0);
       gate.complete();
       await writeFuture;
       expect(completed, isTrue);
-      expect(sink.data.size, 8192);
+      expect(sink.data.length, 8192);
     });
 
     test('public RealAsyncBufferedSink wraps a sink', () async {

@@ -261,7 +261,7 @@ void main() {
     test('multiple segments', () {
       final hashingSink = HashingSink.sha256(sink);
       source.writeByteString(r32k);
-      hashingSink.write(source, r32k.size);
+      hashingSink.write(source, r32k.length);
       expect(hashingSink.hash, sha256R32k);
     });
 
@@ -271,7 +271,7 @@ void main() {
       source.skip(1);
       source.writeString('z' * (8192 * 2 - 1));
       final hashingSink = HashingSink.sha256(sink);
-      hashingSink.write(source, r32k.size);
+      hashingSink.write(source, r32k.length);
       expect(hashingSink.hash, sha256R32k);
     });
 
@@ -381,7 +381,7 @@ void main() {
       final hashingSource = HashingSource.sha256(source);
       source.writeByteString(r32k);
       sink.writeString('z' * (8192 * 2 - 1));
-      expect(hashingSource.read(sink, 1 << 30), r32k.size);
+      expect(hashingSource.read(sink, 1 << 30), r32k.length);
       expect(hashingSource.hash, sha256R32k);
     });
 
@@ -404,7 +404,7 @@ void main() {
       final input = Buffer()..writeString('abc');
       final hashingSink = AsyncHashingSink.sha256(sink);
       await hashingSink.write(input, 3);
-      expect(input.size, 0);
+      expect(input.length, 0);
       expect(hashingSink.hash, sha256Abc);
       await hashingSink.flush();
       await hashingSink.close();

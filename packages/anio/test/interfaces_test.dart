@@ -151,7 +151,7 @@ void main() {
       final buffered = sink.buffer();
       expect(buffered, isA<RealBufferedSink>());
       buffered.writeString('abc');
-      expect(sink.data.size, 0);
+      expect(sink.data.length, 0);
       buffered.flush();
       expect(sink.data.readString(), 'abc');
       expect(sink.flushCount, 1);
@@ -176,7 +176,7 @@ void main() {
       final target2 = Buffer();
       target2.write(source, 3);
       expect(target2.readString(), 'def');
-      expect(source.size, 0);
+      expect(source.length, 0);
     });
 
     test('Buffer write methods return void and append synchronously', () {
@@ -193,7 +193,7 @@ void main() {
         ..writeHexadecimalUnsignedLong(8)
         ..writeUtf8CodePoint(0x61);
       expect(identical(result, buffer), isTrue);
-      expect(buffer.size, greaterThan(0));
+      expect(buffer.length, greaterThan(0));
     });
 
     test('string encoding helpers', () {
@@ -254,7 +254,7 @@ void main() {
         () => data.readLineStrict(encoding: encoding),
         throwsArgumentError,
       );
-      expect(data.size, 8);
+      expect(data.length, 8);
       expect(data.readString(encoding: encoding), 'a\nb\n');
 
       final source =
@@ -312,7 +312,7 @@ void main() {
       final write = buffered.writeString('abc');
       expect(write, isA<Future<void>>());
       await write;
-      expect(sink.data.size, 0);
+      expect(sink.data.length, 0);
       await buffered.flush();
       expect(sink.data.readString(), 'abc');
       expect(sink.flushCount, 1);

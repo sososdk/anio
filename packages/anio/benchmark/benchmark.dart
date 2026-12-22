@@ -38,7 +38,7 @@ void main() {
   _run('buffer segment transfer', () {
     final source = Buffer()..writeBytes(payload);
     final sink = Buffer();
-    sink.write(source, source.size);
+    sink.write(source, source.length);
     sink.readByteArray();
   }, iterations: 200);
 

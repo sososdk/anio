@@ -290,9 +290,6 @@ class ByteString with Iterable<int> implements Comparable<ByteString> {
   @override
   int get length => _bytes.length;
 
-  /// Number of bytes in this string.
-  int get size => length;
-
   /// Whether this string contains no bytes.
   @override
   bool get isEmpty => length == 0;

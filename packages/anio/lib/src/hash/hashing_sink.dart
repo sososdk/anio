@@ -55,14 +55,14 @@ final class HashingSink with CloseGuard implements Sink {
   @override
   void write(Buffer source, int byteCount) {
     checkOpen();
-    RangeError.checkValidRange(0, byteCount, source.size);
+    RangeError.checkValidRange(0, byteCount, source.length);
     final bytes = byteCount == 0 ? null : _copyBufferPrefix(source, byteCount);
-    final before = source.size;
+    final before = source.length;
     try {
       _sink.write(source, byteCount);
     } finally {
       if (bytes != null) {
-        final accepted = _min(byteCount, before - source.size);
+        final accepted = _min(byteCount, before - source.length);
         if (accepted > 0) _accumulator.addSlice(bytes, 0, accepted);
       }
     }
@@ -136,14 +136,14 @@ final class AsyncHashingSink with CloseGuard implements AsyncSink {
   @override
   Future<void> write(Buffer source, int byteCount) async {
     checkOpen();
-    RangeError.checkValidRange(0, byteCount, source.size);
+    RangeError.checkValidRange(0, byteCount, source.length);
     final bytes = byteCount == 0 ? null : _copyBufferPrefix(source, byteCount);
-    final before = source.size;
+    final before = source.length;
     try {
       await _sink.write(source, byteCount);
     } finally {
       if (bytes != null) {
-        final accepted = _min(byteCount, before - source.size);
+        final accepted = _min(byteCount, before - source.length);
         if (accepted > 0) _accumulator.addSlice(bytes, 0, accepted);
       }
     }

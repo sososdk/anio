@@ -175,7 +175,7 @@ void main() {
       final sink = controller.sink.asSink();
       final source = Buffer()..writeString('abc');
       await sink.write(source, 3);
-      expect(source.size, 0);
+      expect(source.length, 0);
       await sink.flush();
       await Future<void>.delayed(Duration.zero);
       expect(chunks, [
@@ -275,7 +275,7 @@ void main() {
       for (var i = 0; i < chunks.length; i++) {
         expect(await source.read(buffer, 1), 1);
       }
-      expect(buffer.size, chunks.length);
+      expect(buffer.length, chunks.length);
       expect(await source.read(buffer, 1), -1);
       await source.close();
     });
@@ -338,7 +338,7 @@ void main() {
       sink.write(source, 3);
       sink.flush();
       sink.close();
-      expect(source.size, 0);
+      expect(source.length, 0);
       expect(() => sink.write(Buffer()..writeString('a'), 2), throwsRangeError);
       expect(() => sink.write(Buffer(), -1), throwsRangeError);
     });
@@ -349,7 +349,7 @@ void main() {
       await sink.write(source, 3);
       await sink.flush();
       await sink.close();
-      expect(source.size, 0);
+      expect(source.length, 0);
       await expectLater(
         sink.write(Buffer()..writeString('a'), 2),
         throwsRangeError,

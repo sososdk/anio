@@ -3,8 +3,8 @@ part of '../../anio.dart';
 final class _BlackholeSink implements Sink {
   @override
   void write(Buffer source, int byteCount) {
-    if (byteCount < 0 || byteCount > source.size) {
-      throw RangeError.range(byteCount, 0, source.size, 'byteCount');
+    if (byteCount < 0 || byteCount > source.length) {
+      throw RangeError.range(byteCount, 0, source.length, 'byteCount');
     }
     source.skip(byteCount);
   }
@@ -19,8 +19,8 @@ final class _BlackholeSink implements Sink {
 final class _AsyncBlackholeSink implements AsyncSink {
   @override
   Future<void> write(Buffer source, int byteCount) async {
-    if (byteCount < 0 || byteCount > source.size) {
-      throw RangeError.range(byteCount, 0, source.size, 'byteCount');
+    if (byteCount < 0 || byteCount > source.length) {
+      throw RangeError.range(byteCount, 0, source.length, 'byteCount');
     }
     source.skip(byteCount);
   }
