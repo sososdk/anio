@@ -19,10 +19,14 @@ void main() {
       expect(() => actual[3], throwsRangeError);
     });
 
-    test('getByte returns signed bytes', () {
-      final value = ByteString.decodeHex('ab12');
-      expect(value[0], -85);
-      expect(value[1], 18);
+    test('operator [] returns unsigned bytes matching iteration', () {
+      final value = ByteString.decodeHex('ab12ff');
+      expect(value[0], 0xab);
+      expect(value[1], 0x12);
+      expect(value[2], 0xff);
+      expect(value.toList(), [0xab, 0x12, 0xff]);
+      expect(value.first, value[0]);
+      expect(value.contains(0xff), isTrue);
     });
 
     test('startsWith ByteString', () {

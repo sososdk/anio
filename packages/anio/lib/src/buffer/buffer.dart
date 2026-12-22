@@ -3,6 +3,18 @@ part of '../../anio.dart';
 int _min(int a, int b) => a < b ? a : b;
 int _max(int a, int b) => a > b ? a : b;
 
+/// Copies the first [byteCount] bytes of [source] without consuming them.
+Uint8List _copyBufferPrefix(Buffer source, int byteCount) {
+  final bytes = Uint8List(byteCount);
+  var out = 0;
+  source._forEachRange(0, byteCount, (data, start, end) {
+    final length = end - start;
+    bytes.setRange(out, out + length, data, start);
+    out += length;
+  });
+  return bytes;
+}
+
 /// Throws an [ArgumentError] unless [encoding] encodes `\n` as the single
 /// byte `0x0A` and `\r\n` as the bytes `0x0D 0x0A`.
 ///
@@ -60,13 +72,15 @@ final class Buffer implements BufferedSource, BufferedSink {
   /// Whether this buffer contains at least one byte.
   bool get isNotEmpty => _size != 0;
 
-  /// Returns the signed byte at [index] without removing it.
+  /// Returns the byte at [index] as an unsigned value from 0 to 255 without
+  /// removing it.
+  ///
+  /// Unlike [readByte], the value is not sign-extended.
   int operator [](int index) {
     if (index < 0 || index >= _size) {
       throw RangeError.index(index, this, 'index', null, _size);
     }
-    final byte = _byteAt(index);
-    return byte >= 128 ? byte - 256 : byte;
+    return _byteAt(index);
   }
 
   int _byteAt(int index) {

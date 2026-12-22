@@ -106,13 +106,7 @@ final class _StreamSinkAdapter with CloseGuard implements AsyncSink {
     }
     if (byteCount == 0) return;
     // Copy the bytes first so that a rejected write leaves [source] intact.
-    final bytes = Uint8List(byteCount);
-    var out = 0;
-    source._forEachRange(0, byteCount, (data, start, end) {
-      final length = end - start;
-      bytes.setRange(out, out + length, data, start);
-      out += length;
-    });
+    final bytes = _copyBufferPrefix(source, byteCount);
     _sink.add(bytes);
     source.skip(byteCount);
   }

@@ -3,7 +3,9 @@ part of '../../anio.dart';
 /// A synchronous sink that hashes the bytes written to it.
 ///
 /// The [hash] getter returns the hash of the bytes written since creation or
-/// the previous [hash] call and resets the hash state.
+/// the previous [hash] call and resets the hash state. Only bytes accepted by
+/// the delegate sink are hashed, so a failed write can be retried without
+/// hashing the same bytes twice.
 final class HashingSink with CloseGuard implements Sink {
   /// Creates a hashing sink that forwards bytes to [sink] while hashing them
   /// with [function].
@@ -54,14 +56,16 @@ final class HashingSink with CloseGuard implements Sink {
   void write(Buffer source, int byteCount) {
     checkOpen();
     RangeError.checkValidRange(0, byteCount, source.size);
-    if (byteCount > 0) {
-      source._forEachRange(
-        0,
-        byteCount,
-        (data, start, end) => _accumulator.addSlice(data, start, end),
-      );
+    final bytes = byteCount == 0 ? null : _copyBufferPrefix(source, byteCount);
+    final before = source.size;
+    try {
+      _sink.write(source, byteCount);
+    } finally {
+      if (bytes != null) {
+        final accepted = _min(byteCount, before - source.size);
+        if (accepted > 0) _accumulator.addSlice(bytes, 0, accepted);
+      }
     }
-    _sink.write(source, byteCount);
   }
 
   @override
@@ -80,7 +84,9 @@ final class HashingSink with CloseGuard implements Sink {
 /// An asynchronous sink that hashes the bytes written to it.
 ///
 /// The [hash] getter returns the hash of the bytes written since creation or
-/// the previous [hash] call and resets the hash state.
+/// the previous [hash] call and resets the hash state. Only bytes accepted by
+/// the delegate sink are hashed, so a failed write can be retried without
+/// hashing the same bytes twice.
 final class AsyncHashingSink with CloseGuard implements AsyncSink {
   /// Creates a hashing sink that forwards bytes to [sink] while hashing them
   /// with [function].
@@ -131,14 +137,16 @@ final class AsyncHashingSink with CloseGuard implements AsyncSink {
   Future<void> write(Buffer source, int byteCount) async {
     checkOpen();
     RangeError.checkValidRange(0, byteCount, source.size);
-    if (byteCount > 0) {
-      source._forEachRange(
-        0,
-        byteCount,
-        (data, start, end) => _accumulator.addSlice(data, start, end),
-      );
+    final bytes = byteCount == 0 ? null : _copyBufferPrefix(source, byteCount);
+    final before = source.size;
+    try {
+      await _sink.write(source, byteCount);
+    } finally {
+      if (bytes != null) {
+        final accepted = _min(byteCount, before - source.size);
+        if (accepted > 0) _accumulator.addSlice(bytes, 0, accepted);
+      }
     }
-    await _sink.write(source, byteCount);
   }
 
   @override

@@ -5,7 +5,8 @@ part of '../../anio.dart';
 /// The first operation starts immediately. Each later operation starts after
 /// the previous one has finished, whether it succeeded or failed. A failing
 /// operation completes its own future with the error and does not stop later
-/// operations from running.
+/// operations from running. Operations scheduled from inside a running
+/// operation wait for that operation to finish like any other operation.
 ///
 /// ```dart
 /// final queue = OperationQueue();
@@ -31,31 +32,45 @@ final class OperationQueue {
   /// When the queue is idle, [action] starts immediately. Otherwise it starts
   /// once the earlier operations have finished. If [action] throws
   /// synchronously, the returned future completes with that error and nothing
-  /// is queued.
+  /// stays queued. Scheduling from inside [action] queues the new operation
+  /// behind [action], so a running operation must not await an operation it
+  /// schedules.
   Future<T> schedule<T>(Future<T> Function() action) {
     final pending = _pending;
-    final Future<T> result;
-    if (pending == null) {
-      try {
-        result = action();
-      } catch (error, stackTrace) {
-        return Future<T>.error(error, stackTrace);
-      }
-    } else {
-      result = pending.then((_) => action());
+    if (pending != null) {
+      final result = pending.then((_) => action());
+      late final Future<void> tail;
+      tail = result.then<void>(
+        (_) {
+          if (identical(_pending, tail)) _pending = null;
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (identical(_pending, tail)) _pending = null;
+        },
+      );
+      _pending = tail;
+      return result;
     }
-    // Track completion separately so that a failed operation does not stop
-    // the operations scheduled after it.
-    late final Future<void> tail;
-    tail = result.then<void>(
-      (_) {
-        if (identical(_pending, tail)) _pending = null;
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (identical(_pending, tail)) _pending = null;
-      },
+    // Reserve the queue before starting [action] so that operations scheduled
+    // from inside [action] wait for it to finish.
+    final done = Completer<void>();
+    _pending = done.future;
+    final Future<T> result;
+    try {
+      result = action();
+    } catch (error, stackTrace) {
+      _finish(done);
+      return Future<T>.error(error, stackTrace);
+    }
+    result.then<void>(
+      (_) => _finish(done),
+      onError: (Object error, StackTrace stackTrace) => _finish(done),
     );
-    _pending = tail;
     return result;
+  }
+
+  void _finish(Completer<void> done) {
+    if (identical(_pending, done.future)) _pending = null;
+    if (!done.isCompleted) done.complete();
   }
 }

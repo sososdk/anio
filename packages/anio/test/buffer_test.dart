@@ -116,6 +116,12 @@ void main() {
       expect(() => Buffer()[0], throwsRangeError);
     });
 
+    test('operator [] returns unsigned bytes while readByte is signed', () {
+      final buffer = Buffer()..writeByte(0xAB);
+      expect(buffer[0], 0xAB);
+      expect(buffer.readByte(), -85);
+    });
+
     test('write prefix to empty buffer', () {
       final sink = Buffer();
       final source = Buffer()..writeString('abcd');

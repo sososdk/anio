@@ -19,5 +19,10 @@
 - `readLine`/`readLineStrict` accept ASCII-compatible `Encoding`s only and throw an `ArgumentError` for others.
 - `RealAsyncBufferedSource` and `RealAsyncBufferedSink` serialize overlapping calls; closing a buffered source does not wait for reads in progress.
 - `Sink.write` and `AsyncSink.write` leave every byte they do not accept in the source, so buffered sinks can retry failed writes.
+- Hashing sinks hash only bytes accepted by their delegate sink, so retrying a failed write produces the correct digest.
+- `ByteString[i]` and `Buffer[i]` return unsigned bytes (`0..255`) consistent with `Iterable<int>`; `readByte()` keeps signed byte semantics.
+- `OperationQueue.schedule` supports reentrant scheduling: operations scheduled from inside a running operation wait for it to finish.
+- `rangeEquals` with an empty range on buffered sources checks the offset against the source instead of only the buffered bytes.
+- Closing a buffered source keeps the buffer intact for in-flight reads and clears it once they finish.
 - Added buffered substring and byte-array helpers, `readAll`/`writeAll`/`writeFrom` segment batching, and `peek` support.
 - Time limits are handled with Dart's standard `Future.timeout` and `Stream.timeout` APIs; `EOFException` is provided for unexpected end of input.

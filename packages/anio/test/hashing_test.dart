@@ -286,6 +286,17 @@ void main() {
       hashingSink.close();
       expect(() => hashingSink.write(source, 0), throwsStateError);
     });
+
+    test('failed write hashes only accepted bytes', () {
+      final delegate = _PartialSink();
+      final hashingSink = HashingSink.sha256(delegate);
+      source.writeString('abc');
+      expect(() => hashingSink.write(source, 3), throwsStateError);
+      expect(source.snapshot().utf8(), 'bc');
+      hashingSink.write(source, 2);
+      expect(delegate.data.readString(), 'abc');
+      expect(hashingSink.hash, sha256Abc);
+    });
   });
 
   group('HashingSource', () {
@@ -455,6 +466,17 @@ void main() {
       );
       await expectLater(hashingSink.flush(), throwsStateError);
     });
+
+    test('async failed write hashes only accepted bytes', () async {
+      final delegate = _PartialAsyncSink();
+      final hashingSink = AsyncHashingSink.sha256(delegate);
+      final input = Buffer()..writeString('abc');
+      await expectLater(hashingSink.write(input, 3), throwsStateError);
+      expect(input.snapshot().utf8(), 'bc');
+      await hashingSink.write(input, 2);
+      expect(delegate.data.readString(), 'abc');
+      expect(hashingSink.hash, sha256Abc);
+    });
   });
 }
 
@@ -490,4 +512,46 @@ final class _RecordingAsyncSink implements AsyncSink {
   Future<void> close() async {
     closeCount++;
   }
+}
+
+final class _PartialSink implements Sink {
+  final Buffer data = Buffer();
+  bool _failed = false;
+
+  @override
+  void write(Buffer source, int byteCount) {
+    if (!_failed) {
+      _failed = true;
+      data.write(source, 1);
+      throw StateError('partial');
+    }
+    data.write(source, byteCount);
+  }
+
+  @override
+  void flush() {}
+
+  @override
+  void close() {}
+}
+
+final class _PartialAsyncSink implements AsyncSink {
+  final Buffer data = Buffer();
+  bool _failed = false;
+
+  @override
+  Future<void> write(Buffer source, int byteCount) async {
+    if (!_failed) {
+      _failed = true;
+      data.write(source, 1);
+      throw StateError('partial');
+    }
+    data.write(source, byteCount);
+  }
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  Future<void> close() async {}
 }

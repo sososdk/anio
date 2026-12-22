@@ -166,7 +166,9 @@ the returned `Future<void>` completes after those required writes finish.
 `RealAsyncBufferedSource` and `RealAsyncBufferedSink` run overlapping calls one
 at a time, in the order they were made. If the delegate sink of a buffered sink
 fails without consuming all bytes of a write, the buffered sink restores the
-remaining bytes so the write can be retried.
+remaining bytes so the write can be retried. Closing a buffered source does not
+wait for reads that are still running: they finish with the bytes read so far,
+and the buffer is cleared once they complete.
 
 ### Time limits
 
@@ -284,7 +286,12 @@ run.
 - `StreamSink` has no `flush()` operation, so `StreamSink.asSink()` implements
   `flush()` as a state check only.
 - `HashingSource.hash` and `HashingSink.hash` return the hash of bytes processed
-  so far and reset the hash state; they are not idempotent.
+  so far and reset the hash state; they are not idempotent. Hashing sinks hash
+  only the bytes their delegate accepts, so retrying a failed write does not
+  hash the same bytes twice.
+- `ByteString[i]` and `Buffer[i]` return unsigned bytes (`0..255`), matching
+  `Iterable<int>` iteration and `toByteArray()`. `readByte()` returns a signed
+  byte (`-128..127`).
 - `readLine` and `readLineStrict` look for `\n` and `\r\n` as single bytes.
   They throw an `ArgumentError` for encodings that encode these differently,
   such as UTF-16.

@@ -237,6 +237,13 @@ void main() {
       );
     });
 
+    test('empty rangeEquals checks offsets against the whole source', () {
+      final source = _SyncSource(Buffer()..writeString('abc')).buffer();
+      expect(source.rangeEquals(0, ByteString.empty, byteCount: 0), isTrue);
+      expect(source.rangeEquals(3, ByteString.empty, byteCount: 0), isTrue);
+      expect(source.rangeEquals(4, ByteString.empty, byteCount: 0), isFalse);
+    });
+
     test('line reads reject encodings without a single-byte newline', () async {
       final encoding = _Utf16LeEncoding();
       Uint8List bytes(String text) => Uint8List.fromList(encoding.encode(text));
@@ -397,6 +404,22 @@ void main() {
       );
       expect(
         await source.rangeEquals(10, ByteString.empty, byteCount: 0),
+        isFalse,
+      );
+    });
+
+    test('empty rangeEquals checks offsets against the whole source', () async {
+      final source = _AsyncSource(Buffer()..writeString('abc')).buffer();
+      expect(
+        await source.rangeEquals(0, ByteString.empty, byteCount: 0),
+        isTrue,
+      );
+      expect(
+        await source.rangeEquals(3, ByteString.empty, byteCount: 0),
+        isTrue,
+      );
+      expect(
+        await source.rangeEquals(4, ByteString.empty, byteCount: 0),
         isFalse,
       );
     });

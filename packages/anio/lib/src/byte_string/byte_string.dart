@@ -301,13 +301,14 @@ class ByteString with Iterable<int> implements Comparable<ByteString> {
   @override
   bool get isNotEmpty => length != 0;
 
-  /// Returns the signed byte at [index].
+  /// Returns the byte at [index] as an unsigned value from 0 to 255.
+  ///
+  /// This matches the values produced when iterating this string.
   int operator [](int index) {
     if (index < 0 || index >= length) {
       throw RangeError.index(index, this, 'index', null, length);
     }
-    final byte = _byteAt(index);
-    return byte >= 128 ? byte - 256 : byte;
+    return _byteAt(index);
   }
 
   /// Returns an iterator over the bytes of this string in order.

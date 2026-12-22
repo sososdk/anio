@@ -124,6 +124,53 @@ void main() {
       expect(await later, 'ok');
     });
 
+    test('reentrant schedule waits for the running operation', () async {
+      final queue = OperationQueue();
+      final log = <String>[];
+      final gate = Completer<void>();
+      final first = queue.schedule(() async {
+        log.add('outer-start');
+        queue.schedule(() async {
+          log.add('inner');
+        }).ignore();
+        await gate.future;
+        log.add('outer-end');
+      });
+      expect(log, ['outer-start']);
+      gate.complete();
+      await first;
+      await Future<void>.delayed(Duration.zero);
+      expect(log, ['outer-start', 'outer-end', 'inner']);
+    });
+
+    test('reentrant schedule queues behind the outer operation', () async {
+      final queue = OperationQueue();
+      final order = <String>[];
+      final gate = Completer<void>();
+      final outer = queue.schedule(() async {
+        order.add('outer');
+        queue.schedule(() async => order.add('inner')).ignore();
+        await gate.future;
+        order.add('outer-end');
+      });
+      gate.complete();
+      await outer;
+      await queue.schedule(() async => order.add('after'));
+      expect(order, ['outer', 'outer-end', 'inner', 'after']);
+    });
+
+    test('reentrant schedule survives a synchronous throw', () async {
+      final queue = OperationQueue();
+      final order = <String>[];
+      final failing = queue.schedule(() {
+        queue.schedule(() async => order.add('inner')).ignore();
+        throw StateError('sync boom');
+      });
+      await expectLater(failing, throwsStateError);
+      await queue.schedule(() async => order.add('after'));
+      expect(order, ['inner', 'after']);
+    });
+
     test('overlapping operations keep their schedule order', () async {
       final queue = OperationQueue();
       final order = <int>[];

@@ -253,14 +253,17 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
   String? readLine({convert.Encoding encoding = convert.utf8}) {
     _checkLineEncoding(encoding);
     checkOpen();
+    var searchFrom = 0;
     while (true) {
-      final newline = _buffer.indexOf(0x0A);
+      final newline = _buffer.indexOf(0x0A, fromIndex: searchFrom);
       if (newline != -1) return _consumeLine(newline, encoding);
+      final before = _buffer.size;
       final result = _readFromSource();
       if (result == -1) {
         if (_buffer.isNotEmpty) return _decodeString(encoding);
         return null;
       }
+      searchFrom = before;
     }
   }
 
@@ -273,10 +276,15 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
     checkOpen();
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
     final scanLength = limit == null ? null : limit + 1;
+    var searchFrom = 0;
     while (true) {
       final searchEnd =
           scanLength == null ? _buffer.size : _min(_buffer.size, scanLength);
-      final newline = _buffer.indexOf(0x0A, fromIndex: 0, toIndex: searchEnd);
+      final newline = _buffer.indexOf(
+        0x0A,
+        fromIndex: searchFrom,
+        toIndex: searchEnd,
+      );
       if (newline != -1) return _consumeLine(newline, encoding);
       if (scanLength != null) {
         if (_buffer.size >= scanLength) {
@@ -291,6 +299,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
       } else {
         final before = _buffer.size;
         if (!request(before + 1)) _throwLineNotFound(null);
+        searchFrom = before;
       }
     }
   }
@@ -447,7 +456,7 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
     final count = byteCount ?? bytes.length - bytesOffset;
     if (count < 0 || offset < 0 || bytesOffset < 0) return false;
     if (bytesOffset + count > bytes.length) return false;
-    if (count == 0) return offset <= _buffer.size;
+    if (count == 0) return request(offset);
     return indexOfBytes(
           bytes.substring(bytesOffset, bytesOffset + count),
           fromIndex: offset,

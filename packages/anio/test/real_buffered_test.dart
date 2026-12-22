@@ -148,6 +148,14 @@ void main() {
       final source = RealBufferedSource(Buffer()..writeString('abc'));
       expect(source.readString(), 'abc');
     });
+
+    test('readLine handles long single-byte chunks', () {
+      const lineLength = 50000;
+      final data = Buffer()..writeString('${'a' * lineLength}\r\nnext\n');
+      final buffered = _SlowSyncSource(data, maxChunk: 1).buffer();
+      expect(buffered.readLine(), 'a' * lineLength);
+      expect(buffered.readLineStrict(), 'next');
+    });
   });
 
   group('RealBufferedSink', () {

@@ -82,6 +82,25 @@ final class _ControlledAsyncSink implements AsyncSink {
   Future<void> close() async {}
 }
 
+final class _GatedAsyncSink implements AsyncSink {
+  _GatedAsyncSink(this.gate);
+
+  final Completer<void> gate;
+  final Buffer data = Buffer();
+
+  @override
+  Future<void> write(Buffer source, int byteCount) async {
+    await gate.future;
+    data.write(source, byteCount);
+  }
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  Future<void> close() async {}
+}
+
 void main() {
   group('RealAsyncBufferedSource', () {
     test('indexOf stops reading at limit', () async {
@@ -156,6 +175,31 @@ void main() {
       await expectLater(first, throwsA(isA<EOFException>()));
       await expectLater(second, throwsStateError);
       await controller.close();
+    });
+
+    test('close keeps buffered bytes for in-flight reads', () async {
+      final buffered =
+          _BufferAsyncSource(Buffer()..writeString('abc')).buffer();
+      final gate = Completer<void>();
+      final sink = _GatedAsyncSink(gate);
+      final readFuture = buffered.readAll(sink);
+      await Future<void>.delayed(Duration.zero);
+      await buffered.close();
+      expect(buffered.buffer.size, 3);
+      gate.complete();
+      expect(await readFuture, 3);
+      expect(sink.data.readString(), 'abc');
+      await Future<void>.delayed(Duration.zero);
+      expect(buffered.buffer.size, 0);
+      await expectLater(buffered.readByte(), throwsStateError);
+    });
+
+    test('readLine handles long single-byte chunks', () async {
+      const lineLength = 12000;
+      final data = Buffer()..writeString('${'a' * lineLength}\r\nnext\n');
+      final buffered = _SlowAsyncSource(data, maxChunk: 1).buffer();
+      expect(await buffered.readLine(), 'a' * lineLength);
+      expect(await buffered.readLineStrict(), 'next');
     });
 
     test('readAll reads one segment at a time', () async {

@@ -5,8 +5,9 @@ part of '../../anio.dart';
 ///
 /// Reads are serialized: overlapping calls run one at a time in the order they
 /// were made, and each read sees the buffer state left by the reads before it.
-/// [close] does not wait for reads that are still running; reads that have not
-/// started when the source is closed fail with a [StateError].
+/// [close] does not wait for reads that are still running: they finish with the
+/// bytes read so far, while reads that have not started when the source closes
+/// fail with a [StateError]. The buffer is cleared once in-flight reads finish.
 final class RealAsyncBufferedSource
     with CloseGuard
     implements AsyncBufferedSource {
@@ -317,14 +318,17 @@ final class RealAsyncBufferedSource
     _checkLineEncoding(encoding);
     checkOpen();
     return _queueRead<String?>(() async {
+      var searchFrom = 0;
       while (true) {
-        final newline = _buffer.indexOf(0x0A);
+        final newline = _buffer.indexOf(0x0A, fromIndex: searchFrom);
         if (newline != -1) return _consumeLine(newline, encoding);
+        final before = _buffer.size;
         final result = await _readFromSource();
         if (result == -1) {
           if (_buffer.isNotEmpty) return _decodeString(encoding);
           return null;
         }
+        searchFrom = before;
       }
     });
   }
@@ -339,10 +343,15 @@ final class RealAsyncBufferedSource
     checkOpen();
     return _queueRead(() async {
       final scanLength = limit == null ? null : limit + 1;
+      var searchFrom = 0;
       while (true) {
         final searchEnd =
             scanLength == null ? _buffer.size : _min(_buffer.size, scanLength);
-        final newline = _buffer.indexOf(0x0A, fromIndex: 0, toIndex: searchEnd);
+        final newline = _buffer.indexOf(
+          0x0A,
+          fromIndex: searchFrom,
+          toIndex: searchEnd,
+        );
         if (newline != -1) return _consumeLine(newline, encoding);
         if (scanLength != null) {
           if (_buffer.size >= scanLength) {
@@ -357,6 +366,7 @@ final class RealAsyncBufferedSource
         } else {
           final before = _buffer.size;
           if (!await _requestNow(before + 1)) _throwLineNotFound(null);
+          searchFrom = before;
         }
       }
     });
@@ -533,7 +543,7 @@ final class RealAsyncBufferedSource
       final count = byteCount ?? bytes.length - bytesOffset;
       if (count < 0 || offset < 0 || bytesOffset < 0) return false;
       if (bytesOffset + count > bytes.length) return false;
-      if (count == 0) return offset <= _buffer.size;
+      if (count == 0) return await _requestNow(offset);
       return await _indexOfBytesNow(
             bytes.substring(bytesOffset, bytesOffset + count),
             offset,
@@ -556,7 +566,11 @@ final class RealAsyncBufferedSource
     try {
       await _source.close();
     } finally {
-      _buffer.clear();
+      // Clear the buffer after in-flight reads finish so they keep the bytes
+      // they are still using.
+      _queue.schedule(() async {
+        _buffer.clear();
+      }).ignore();
     }
   }
 
