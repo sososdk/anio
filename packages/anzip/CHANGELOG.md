@@ -1,3 +1,8 @@
+## 3.1.0
+
+- Added the VM-only `package:anzip/io.dart` entrypoint with `openZipRandomAccess` and `openZipReader` for reading ZIP archives from native files via `dart:io` `RandomAccessFile`.
+- Added `io_test.dart` covering random-access reads, concurrent reads, truncation, closing, ZIP64, and parse-failure cleanup.
+
 ## 3.0.0
 
 - Initial release.

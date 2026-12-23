@@ -31,7 +31,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.0.0
+  anzip: ^3.1.0
 ```
 
 ## Quick start
@@ -83,6 +83,35 @@ located at the end of the archive. `ZipEntrySource` streams decompressed data
 of a single entry; the rest of the archive stays on disk or in the backing
 input.
 
+### Native VM files
+
+On the Dart VM you can read directly from a native file with the separate
+VM-only entrypoint `package:anzip/io.dart`:
+
+```dart
+import 'package:anzip/io.dart';
+
+final reader = await openZipReader('/path/to/archive.zip');
+final entry = reader.entry('large.bin')!;
+final source = (await reader.openRead(entry)).buffer();
+try {
+  final bytes = await source.readByteArray();
+  print('read ${bytes.length} bytes');
+} finally {
+  await source.close();
+}
+await reader.close();
+
+// Or only obtain the random-access input.
+final input = await openZipRandomAccess('/path/to/archive.zip');
+```
+
+`openZipRandomAccess` captures the file length when opened and serializes
+positioned reads on the `RandomAccessFile`; the returned input owns the file
+handle and closes it when `close()` is called. `package:anzip/io.dart` imports
+`dart:io` and must not be imported from web code. For cross-platform file
+access, use `package:anfs/zip.dart` instead.
+
 ## Streaming writes
 
 ```dart
@@ -126,6 +155,8 @@ VM and on JavaScript/WebAssembly targets. Larger values are rejected with
 
 - On the VM, `ZipReader`/`ZipWriter`/`ZipEncoder` use `dart:io`'s
   `RawZLibFilter` for raw Deflate compression and decompression.
+- `package:anzip/io.dart` is an optional VM-only file adapter; it is not
+  imported by `package:anzip/anzip.dart` and is not available on the web.
 - On the web, the pure Dart inflater supports stored, fixed-Huffman, and
   dynamic-Huffman DEFLATE blocks. The pure Dart deflater emits stored blocks
   or fixed-Huffman blocks with LZ77 matching (it does not build dynamic Huffman
@@ -205,5 +236,6 @@ dart test -p chrome -c dart2js
 dart test -p chrome -c dart2wasm
 ```
 
-The `zlib_interop_test.dart` suite is marked `@TestOn('vm')` and is skipped
-on browser and Node.js platforms.
+The `zlib_interop_test.dart` and `io_test.dart` suites are marked
+`@TestOn('vm')` and are skipped on browser and Node.js platforms. The
+`io_test.dart` suite tests the VM-only `package:anzip/io.dart` file adapter.

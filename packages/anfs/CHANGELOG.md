@@ -1,3 +1,9 @@
+## 0.2.0
+
+- Added `package:anfs/zip.dart` with file-backed `openZipReader` and read-only `ZipFileSystem` / `openZip`, built on `anzip ^3.0.0`.
+- Added POSIX directory synthesis, metadata/listing, streaming entry sources, read-only errors, random-access `FileHandle` adaptation, and non-random-access byte fallback for ZIP archives.
+- Added `zip_file_system_test.dart` and VM-only `io_zip_test.dart`.
+
 ## 0.1.0
 
 - Initial release.

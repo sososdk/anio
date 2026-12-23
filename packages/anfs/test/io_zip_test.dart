@@ -1,0 +1,107 @@
+@TestOn('vm')
+library;
+
+import 'dart:convert';
+import 'dart:io' as io;
+import 'dart:typed_data';
+
+import 'package:anfs/anfs.dart';
+import 'package:anfs/zip.dart';
+import 'package:anio/anio.dart';
+import 'package:anzip/anzip.dart' as anzip;
+import 'package:test/test.dart';
+
+final class _ChunkedSource implements AsyncSource {
+  _ChunkedSource(this.data);
+
+  final Uint8List data;
+  int _offset = 0;
+
+  @override
+  Future<int> read(Buffer sink, int byteCount) async {
+    if (_offset >= data.length) return -1;
+    final remaining = data.length - _offset;
+    var count = byteCount < 31 ? byteCount : 31;
+    if (count > remaining) count = remaining;
+    sink.writeBytes(Uint8List.sublistView(data, _offset, _offset + count));
+    _offset += count;
+    return count;
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
+void main() {
+  late io.Directory tempDir;
+  late FileSystem fs;
+  late Path tempPath;
+
+  setUp(() async {
+    tempDir = await io.Directory.systemTemp.createTemp('anfs_zip_test_');
+    fs = FileSystem.system();
+    tempPath = Path.parse(tempDir.path, context: fs.path);
+  });
+
+  tearDown(() async {
+    if (tempDir.existsSync()) {
+      tempDir.deleteSync(recursive: true);
+    }
+  });
+
+  test('writes ZIP to a real file sink and reads it through anfs', () async {
+    final zipPath = tempPath / 'disk.zip';
+    final sink = await fs.sink(zipPath);
+    final writer = anzip.ZipWriter(sink, comment: 'written to disk');
+    await writer.addBytes('hello.txt', utf8.encode('Hello from disk!'));
+    await writer.addSource(
+      'streamed.bin',
+      _ChunkedSource(
+        Uint8List.fromList(List<int>.generate(5000, (i) => i & 0xFF)),
+      ),
+    );
+    await writer.addDirectory('dir');
+    await writer.close();
+
+    final reader = await fs.openZipReader(zipPath);
+    expect(reader.comment, 'written to disk');
+    expect(
+      await reader.readBytes(reader.entry('hello.txt')!),
+      utf8.encode('Hello from disk!'),
+    );
+    expect(
+      await reader.readBytes(reader.entry('streamed.bin')!),
+      List<int>.generate(5000, (i) => i & 0xFF),
+    );
+    await reader.close();
+
+    final zipFs = await fs.openZip(zipPath);
+    final zipReader = Path.parse('/hello.txt', context: zipFs.path);
+    expect(
+      await zipFs.read(zipReader, (source) => source.readString()),
+      'Hello from disk!',
+    );
+    expect(await zipFs.exists(Path.parse('/dir', context: zipFs.path)), isTrue);
+    await expectLater(
+      zipFs.sink(Path.parse('/new.txt', context: zipFs.path)),
+      throwsA(isA<FileSystemException>()),
+    );
+    await zipFs.close();
+    await zipFs.close();
+  });
+
+  test('reports missing and invalid files from the host file system', () async {
+    await expectLater(
+      fs.openZipReader(tempPath / 'missing.zip'),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    final invalidPath = tempPath / 'invalid.zip';
+    await fs.write(invalidPath, (sink) async {
+      final bytes = Uint8List(64);
+      final buffer = Buffer()..writeBytes(bytes);
+      await sink.write(buffer, bytes.length);
+    });
+    await expectLater(fs.openZip(invalidPath), throwsA(isA<ZipException>()));
+  });
+}

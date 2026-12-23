@@ -25,6 +25,10 @@ A cross-platform asynchronous file system for Dart built on
   `AsyncSource` / `AsyncSink`; call `.buffer()` for the full buffered API
   (UTF-8 lines, strings, integers, hashing, `readAll` / `writeAll`, ...). The
   `read` and `write` scope helpers open, buffer, and close files for you.
+- **ZIP archives** — `package:anfs/zip.dart` provides file-backed streaming
+  `ZipReader` access (`openZipReader`) and a read-only `ZipFileSystem`
+  (`openZip` / `fs.openZip`) backed by `anzip`. Entry contents are streamed and
+  verified; no `dart:io` import is needed.
 - **All platforms** — the same code runs on the Dart VM, Flutter, the browser
   (IndexedDB or OPFS through fs_shim), and in-memory test file systems. The
   library never imports `dart:io`.
@@ -48,7 +52,7 @@ runtime when a capability is optional.
 
 ```yaml
 dependencies:
-  anfs: ^0.1.0
+  anfs: ^0.2.0
 ```
 
 ## Quick start
@@ -79,6 +83,80 @@ Future<void> main() async {
   await handle.close();
 }
 ```
+
+## ZIP archives
+
+The separate entrypoint `package:anfs/zip.dart` adds read-only ZIP support on
+top of [`anzip`](https://pub.dev/packages/anzip). It works with any `anfs`
+backend. Import both the main library and the ZIP entrypoint:
+
+```dart
+import 'package:anfs/anfs.dart';
+import 'package:anfs/zip.dart';
+
+Future<void> main() async {
+  final fs = FileSystem.system();
+  final zipPath = Path.parse('/data/archive.zip', context: fs.path);
+
+  // Stream entries directly from a ZIP file without loading the whole archive.
+  final reader = await fs.openZipReader(zipPath);
+  final entry = reader.entry('docs/readme.txt')!;
+  final source = (await reader.openRead(entry)).buffer();
+  final text = await source.readString();
+  await source.close();
+  await reader.close();
+
+  // Or browse/read it as a read-only FileSystem with POSIX paths.
+  final zipFs = await fs.openZip(zipPath);
+  final path = Path.parse('/docs/readme.txt', context: zipFs.path);
+  final metadata = await zipFs.metadata(path);
+  print('${metadata.size} bytes: $text');
+  await zipFs.close();
+}
+```
+
+- `openZipReader` / `fs.openZipReader` streams entries and verifies CRC32 and
+  declared size when an entry is read to the end.
+- `openZip` / `fs.openZip` returns a `ZipFileSystem` implementing
+  `FileSystem`; it supports `exists`, `metadata` / `metadataOrNull`, `list` /
+  `listRecursively`, `source`, `read`, and `canonicalize`.
+- `ZipFileSystem` uses a POSIX path context rooted at `/`. Nested entries
+  create implicit parent directories; explicit directory entries keep their
+  modification time. Duplicate file entries keep the first entry; conflicting
+  file/directory paths throw `ZipException`. Symbolic link entries are exposed
+  as regular files.
+- Write operations (`sink`, `appendingSink`, `createDirectory(ies)`,
+  `atomicMove`, `copy`, `delete(Recursively)`, `createSymlink`, `openReadWrite`)
+  throw `FileSystemException` with a read-only message; `openReadOnly` throws
+  `UnsupportedError`.
+- The file system and reader own their underlying handles. Close all `source`s
+  before calling `reader.close()` / `zipFs.close()`. Closing invalidates
+  subsequent operations with `StateError`.
+- When the host backend supports random access (VM, memory, IndexedDB), reads
+  use a `FileHandle` and only the central directory is held in memory. When
+  `supportsRandomAccess` is false (for example OPFS), the whole ZIP file is
+  read into memory as a fallback.
+- Writing ZIP files uses `ZipWriter` from `anzip` with an `anfs` sink:
+
+```dart
+import 'package:anfs/anfs.dart';
+import 'package:anzip/anzip.dart';
+
+final sourcePath = Path.parse('/data/source.bin', context: fs.path);
+final sink = await fs.sink(zipPath);
+final writer = ZipWriter(sink);
+final source = await fs.source(sourcePath);
+try {
+  await writer.addSource('copy.bin', source);
+} finally {
+  await source.close();
+}
+await writer.close(); // writes the central directory and closes the sink.
+```
+
+For native VM files without `anfs`, `anzip` also provides a VM-only
+`package:anzip/io.dart` entrypoint with `openZipReader` and
+`openZipRandomAccess`.
 
 ## Reading and writing
 
@@ -199,6 +277,10 @@ sink, or handle, or writing through a read-only handle, throws `StateError`.
   buffered bytes may still be written to the file.
 - Symbolic links are not supported on every backend or platform (no links on
   OPFS, no file links on Windows).
+- `ZipFileSystem` is read-only; mutating methods throw
+  `FileSystemException`, and `openReadOnly` / `openReadWrite` are not
+  available. `anzip` does not support encrypted entries or split archives, and
+  ZIP writing uses `ZipWriter` directly over an `AsyncSink`.
 
 ## Development
 
@@ -219,8 +301,8 @@ dart test -p chrome -c dart2js
 dart test -p chrome -c dart2wasm
 ```
 
-The `io_file_system_test.dart` suite is marked `@TestOn('vm')` and is skipped
-on browser and Node.js platforms. On Node.js with dart2wasm, Dart SDK 3.14
-needs a `globalThis.location` value for `Uri.base`, which `fs_shim`'s in-memory
-backend reads through `package:path`; the tests install a minimal `file:`
-location stub in `test/src` for that case.
+The `io_file_system_test.dart` and `io_zip_test.dart` suites are marked
+`@TestOn('vm')` and are skipped on browser and Node.js platforms. On Node.js
+with dart2wasm, Dart SDK 3.14 needs a `globalThis.location` value for
+`Uri.base`, which `fs_shim`'s in-memory backend reads through `package:path`;
+the tests install a minimal `file:` location stub in `test/src` for that case.
