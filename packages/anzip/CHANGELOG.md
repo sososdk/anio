@@ -1,3 +1,10 @@
+## 3.5.0
+
+- Added `ZipReader.openParts(List<ZipRandomAccess> parts)` for read-only access to ordered multi-disk/split ZIP parts (each part must be non-empty), including cross-part entry data and central directories, central-directory ZIP64 disk-number fields, ZIP64 EOCD/locator disk offsets, and optional first-part spanning signatures.
+- `ZipReader.open` and `ZipReader.decodeBytes` continue to reject multi-disk archives; `openParts` maps entry local-header offsets into the concatenated logical byte stream and closes all parts on close or failure.
+- Added VM-only `openZipReaderParts(List<String> paths)` to `package:anzip/io.dart` with handle cleanup when opening or parsing fails.
+- Added multi-disk ZIP64 entry/EOCD validation and cross-platform split fixture, ZIP64, marker, ownership, rewriter, and real-file tests.
+
 ## 3.4.0
 
 - Added `ZipStreamReader` and `ZipStreamEntry` for sequential parsing of ZIP data from a non-seekable `AsyncSource`, without requiring a central directory.

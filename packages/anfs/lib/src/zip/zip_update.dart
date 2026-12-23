@@ -22,7 +22,7 @@ part of '../../zip.dart';
 /// `mustCreate` check rather than an exclusive-create primitive.
 ///
 /// [zipPath] is resolved against the file system's current directory and must
-/// not be a root path.
+/// not be a root path. Multi-disk/split archives are not supported.
 Future<void> updateZip(
   FileSystem fileSystem,
   Path zipPath,

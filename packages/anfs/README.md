@@ -26,10 +26,10 @@ A cross-platform asynchronous file system for Dart built on
   (UTF-8 lines, strings, integers, hashing, `readAll` / `writeAll`, ...). The
   `read` and `write` scope helpers open, buffer, and close files for you.
 - **ZIP archives** — `package:anfs/zip.dart` provides file-backed streaming
-  `ZipReader` access (`openZipReader`), a read-only `ZipFileSystem`
-  (`openZip` / `fs.openZip`), and safe archive replacement (`updateZip`)
-  backed by `anzip`. Entry contents are streamed and verified; no `dart:io`
-  import is needed.
+  `ZipReader` access (`openZipReader` and multi-part `openZipReaderParts`), a
+  read-only `ZipFileSystem` (`openZip` / `fs.openZip` and `openZipParts`), and
+  safe single-file archive replacement (`updateZip`) backed by `anzip`. Entry
+  contents are streamed and verified; no `dart:io` import is needed.
 - **All platforms** — the same code runs on the Dart VM, Flutter, the browser
   (IndexedDB or OPFS through fs_shim), and in-memory test file systems. The
   library never imports `dart:io`.
@@ -53,7 +53,7 @@ runtime when a capability is optional.
 
 ```yaml
 dependencies:
-  anfs: ^0.3.0
+  anfs: ^0.4.0
 ```
 
 ## Quick start
@@ -113,11 +113,25 @@ Future<void> main() async {
   final metadata = await zipFs.metadata(path);
   print('${metadata.size} bytes: $text');
   await zipFs.close();
+
+  // Multi-disk / split archive (ordered from disk 0, ending with .zip).
+  final splitPaths = [
+    Path.parse('/data/archive.z01', context: fs.path),
+    Path.parse('/data/archive.zip', context: fs.path),
+  ];
+  final splitReader = await fs.openZipReaderParts(splitPaths);
+  await splitReader.close();
+  final splitFs = await fs.openZipParts(splitPaths);
+  await splitFs.close();
 }
 ```
 
 - `openZipReader` / `fs.openZipReader` streams entries and verifies CRC32 and
   declared size when an entry is read to the end.
+- `openZipReaderParts` / `fs.openZipReaderParts` and `openZipParts` /
+  `fs.openZipParts` open ordered multi-part ZIP files for read-only access.
+  They own all opened part inputs and close them on close or failure. The
+  path list must not be empty and each part must be non-empty.
 - `openZip` / `fs.openZip` returns a `ZipFileSystem` implementing
   `FileSystem`; it supports `exists`, `metadata` / `metadataOrNull`, `list` /
   `listRecursively`, `source`, `read`, and `canonicalize`.
@@ -135,8 +149,9 @@ Future<void> main() async {
   subsequent operations with `StateError`.
 - When the host backend supports random access (VM, memory, IndexedDB), reads
   use a `FileHandle` and only the central directory is held in memory. When
-  `supportsRandomAccess` is false (for example OPFS), the whole ZIP file is
-  read into memory as a fallback.
+  `supportsRandomAccess` is false (for example OPFS), each ZIP part is read into
+  memory as a fallback (for multi-part archives this uses memory proportional
+  to the whole archive).
 - Writing ZIP files uses `ZipWriter` from `anzip` with an `anfs` sink:
 
 ```dart
@@ -156,8 +171,8 @@ await writer.close(); // writes the central directory and closes the sink.
 ```
 
 For native VM files without `anfs`, `anzip` also provides a VM-only
-`package:anzip/io.dart` entrypoint with `openZipReader` and
-`openZipRandomAccess`.
+`package:anzip/io.dart` entrypoint with `openZipReader`,
+`openZipReaderParts`, and `openZipRandomAccess`.
 
 ### Updating an archive
 
@@ -310,8 +325,9 @@ sink, or handle, or writing through a read-only handle, throws `StateError`.
   OPFS, no file links on Windows).
 - `ZipFileSystem` is read-only; mutating methods throw
   `FileSystemException`, and `openReadOnly` / `openReadWrite` are not
-  available. `anzip` does not support encrypted entries or split archives, and
-  ZIP writing uses `ZipWriter` directly over an `AsyncSink`.
+  available. Multi-part readers and views are read-only; `updateZip` only
+  supports single-disk archive files. `anzip` does not support encrypted ZIP
+  entries, and ZIP writing uses `ZipWriter` directly over an `AsyncSink`.
 
 ## Development
 

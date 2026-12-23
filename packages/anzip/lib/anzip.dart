@@ -1,8 +1,8 @@
 /// Pure Dart ZIP archive reader and writer integrated with `anio`.
 ///
 /// Supports Store and Deflate compression, ZIP64, UTF-8 and CP437 names,
-/// random-access entry reads, sequential non-seekable stream reads, streaming
-/// writes and rewrites, and CRC32 verification.
+/// random-access entry reads (including multi-disk parts), sequential
+/// non-seekable stream reads, streaming writes and rewrites, and CRC32 verification.
 library;
 
 import 'dart:async';

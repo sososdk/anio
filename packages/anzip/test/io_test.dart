@@ -8,6 +8,8 @@ import 'package:anzip/anzip.dart';
 import 'package:anzip/io.dart';
 import 'package:test/test.dart';
 
+import 'src/split_zip_builder.dart';
+
 void main() {
   late Directory tempDir;
 
@@ -141,6 +143,70 @@ void main() {
       await file.writeAsBytes(List<int>.filled(100, 0));
       await expectLater(openZipReader(file.path), throwsA(isA<ZipException>()));
       await file.delete();
+    });
+  });
+
+  group('openZipReaderParts', () {
+    test('reads split files and closes all handles on close', () async {
+      final fixture = buildMultiDiskZip(
+        entries: [
+          ZipEntryData.bytes(
+            'a.txt',
+            utf8.encode('part a'),
+            compression: ZipCompression.store,
+          ),
+          ZipEntryData.bytes('b.txt', utf8.encode('part b content')),
+        ],
+        partCount: 2,
+        splitDataEntries: const <int>{0},
+        chunkCuts: const <int>[1],
+      );
+      final paths = <String>[];
+      for (var i = 0; i < fixture.parts.length; i++) {
+        final path =
+            '${tempDir.path}${Platform.pathSeparator}archive.z0${i + 1}';
+        await File(path).writeAsBytes(fixture.parts[i]);
+        paths.add(path);
+      }
+      final reader = await openZipReaderParts(paths);
+      expect(
+        await reader.readBytes(reader.entry('a.txt')!),
+        utf8.encode('part a'),
+      );
+      expect(
+        await reader.readBytes(reader.entry('b.txt')!),
+        utf8.encode('part b content'),
+      );
+      await reader.close();
+      for (final path in paths) {
+        await File(path).delete();
+      }
+    });
+
+    test('closes earlier handles when a later path cannot be opened', () async {
+      final firstPath = '${tempDir.path}${Platform.pathSeparator}first.z01';
+      await File(firstPath).writeAsBytes(List<int>.filled(32, 0));
+      await expectLater(
+        openZipReaderParts(<String>[
+          firstPath,
+          '${tempDir.path}${Platform.pathSeparator}missing.z02',
+        ]),
+        throwsA(isA<FileSystemException>()),
+      );
+      await File(firstPath).delete();
+    });
+
+    test('closes all handles when parsing multi-part input fails', () async {
+      final firstPath = '${tempDir.path}${Platform.pathSeparator}bad.z01';
+      final secondPath = '${tempDir.path}${Platform.pathSeparator}bad.zip';
+      await File(firstPath).writeAsBytes(List<int>.filled(64, 0));
+      await File(secondPath).writeAsBytes(List<int>.filled(64, 0));
+      await expectLater(
+        openZipReaderParts(<String>[firstPath, secondPath]),
+        throwsA(isA<ZipException>()),
+      );
+      await File(firstPath).delete();
+      await File(secondPath).delete();
     });
   });
 }

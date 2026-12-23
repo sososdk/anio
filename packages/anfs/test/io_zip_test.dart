@@ -11,6 +11,8 @@ import 'package:anio/anio.dart';
 import 'package:anzip/anzip.dart' as anzip;
 import 'package:test/test.dart';
 
+import 'src/split_zip_builder.dart';
+
 final class _ChunkedSource implements AsyncSource {
   _ChunkedSource(this.data);
 
@@ -139,4 +141,65 @@ void main() {
         .toList();
     expect(remaining, ['update.zip']);
   });
+
+  test(
+    'opens multi-part files on a real file system and closes handles',
+    () async {
+      final fixture = buildMultiDiskZip(
+        entries: [
+          anzip.ZipEntryData.bytes(
+            'one.txt',
+            utf8.encode('part one data'),
+            compression: anzip.ZipCompression.store,
+          ),
+          anzip.ZipEntryData.bytes('two.txt', utf8.encode('part two data')),
+        ],
+        partCount: 2,
+        splitDataEntries: const <int>{0},
+        chunkCuts: const <int>[1],
+      );
+      final paths = <Path>[];
+      for (var i = 0; i < fixture.parts.length; i++) {
+        final path = tempPath / 'multi.z0${i + 1}';
+        final file = io.File(path.toString());
+        await file.writeAsBytes(fixture.parts[i]);
+        paths.add(path);
+      }
+
+      final reader = await fs.openZipReaderParts(paths);
+      expect(
+        await reader.readBytes(reader.entry('one.txt')!),
+        utf8.encode('part one data'),
+      );
+      await reader.close();
+
+      final zipFs = await fs.openZipParts(paths);
+      expect(
+        await zipFs.read(
+          Path.parse('/two.txt', context: zipFs.path),
+          (source) => source.readString(),
+        ),
+        'part two data',
+      );
+      await zipFs.close();
+
+      for (final path in paths) {
+        await io.File(path.toString()).delete();
+      }
+    },
+  );
+
+  test(
+    'closes earlier real file handles when a later part is missing',
+    () async {
+      final firstPath = tempPath / 'only.z01';
+      await io.File(firstPath.toString()).writeAsBytes(List<int>.filled(32, 0));
+      final missing = tempPath / 'missing.z02';
+      await expectLater(
+        fs.openZipReaderParts(<Path>[firstPath, missing]),
+        throwsA(isA<FileSystemException>()),
+      );
+      await io.File(firstPath.toString()).delete();
+    },
+  );
 }

@@ -35,6 +35,9 @@ final class ZipException implements Exception {
   final String? entryName;
 
   /// Byte offset in the archive associated with the failure, when known.
+  ///
+  /// For multi-disk readers this is an offset in the concatenated logical
+  /// byte stream of all parts.
   final int? offset;
 
   /// Underlying error, when this exception wraps another failure.
@@ -107,6 +110,9 @@ final class ZipEntry {
   final int uncompressedSize;
 
   /// Offset of the local file header in the archive.
+  ///
+  /// For multi-disk archives opened with [ZipReader.openParts], this is the
+  /// offset in the concatenated logical byte stream of all parts.
   final int localHeaderOffset;
 
   /// General purpose bit flags.

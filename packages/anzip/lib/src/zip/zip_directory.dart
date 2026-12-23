@@ -20,6 +20,8 @@ final class _Eocd {
   final Uint8List comment;
 
   bool get needsZip64 =>
+      diskNumber == _maxUint16 ||
+      centralDirectoryDisk == _maxUint16 ||
       entriesOnDisk == _maxUint16 ||
       totalEntries == _maxUint16 ||
       centralDirectorySize == _maxUint32 ||
@@ -28,14 +30,32 @@ final class _Eocd {
 
 final class _Zip64Eocd {
   const _Zip64Eocd({
+    required this.diskNumber,
+    required this.centralDirectoryDisk,
+    required this.entriesOnDisk,
     required this.totalEntries,
     required this.centralDirectorySize,
     required this.centralDirectoryOffset,
   });
 
+  final int diskNumber;
+  final int centralDirectoryDisk;
+  final int entriesOnDisk;
   final int totalEntries;
   final int centralDirectorySize;
   final int centralDirectoryOffset;
+}
+
+final class _Zip64Locator {
+  const _Zip64Locator({
+    required this.diskWithZip64,
+    required this.zip64Offset,
+    required this.totalDisks,
+  });
+
+  final int diskWithZip64;
+  final int zip64Offset;
+  final int totalDisks;
 }
 
 int _findEndOfCentralDirectory(Uint8List tail) {
@@ -74,7 +94,7 @@ _Eocd _parseEocd(Uint8List data, int offset) {
   );
 }
 
-_Zip64Eocd _parseZip64Eocd(Uint8List data) {
+_Zip64Eocd _parseZip64Eocd(Uint8List data, {bool allowMultiDisk = false}) {
   if (data.length < 56) {
     throw ZipException('Truncated ZIP64 end of central directory record');
   }
@@ -89,20 +109,31 @@ _Zip64Eocd _parseZip64Eocd(Uint8List data) {
   final centralDirectoryDisk = _readUint32(data, 20);
   final entriesOnDisk = _readUint64(data, 24);
   final totalEntries = _readUint64(data, 32);
-  if (diskNumber != 0 || centralDirectoryDisk != 0) {
-    throw ZipException('Multi-disk ZIP archives are not supported');
-  }
-  if (entriesOnDisk != totalEntries) {
-    throw ZipException('Mismatched ZIP64 entry counts');
+  if (!allowMultiDisk) {
+    if (diskNumber != 0 || centralDirectoryDisk != 0) {
+      throw ZipException('Multi-disk ZIP archives are not supported');
+    }
+    if (entriesOnDisk != totalEntries) {
+      throw ZipException('Mismatched ZIP64 entry counts');
+    }
+  } else if (entriesOnDisk > totalEntries) {
+    throw ZipException('ZIP64 entries on disk exceed total entries');
   }
   return _Zip64Eocd(
+    diskNumber: diskNumber,
+    centralDirectoryDisk: centralDirectoryDisk,
+    entriesOnDisk: entriesOnDisk,
     totalEntries: totalEntries,
     centralDirectorySize: _readUint64(data, 40),
     centralDirectoryOffset: _readUint64(data, 48),
   );
 }
 
-int _parseZip64Locator(Uint8List data, int offset) {
+_Zip64Locator _parseZip64Locator(
+  Uint8List data,
+  int offset, {
+  bool allowMultiDisk = false,
+}) {
   if (offset < 0 || offset + 20 > data.length) {
     throw ZipException('Truncated ZIP64 end of central directory locator');
   }
@@ -111,16 +142,22 @@ int _parseZip64Locator(Uint8List data, int offset) {
   }
   final diskWithZip64 = _readUint32(data, offset + 4);
   final totalDisks = _readUint32(data, offset + 16);
-  if (diskWithZip64 != 0 || totalDisks != 1) {
+  if (!allowMultiDisk && (diskWithZip64 != 0 || totalDisks != 1)) {
     throw ZipException('Multi-disk ZIP archives are not supported');
   }
-  return _readUint64(data, offset + 8);
+  return _Zip64Locator(
+    diskWithZip64: diskWithZip64,
+    zip64Offset: _readUint64(data, offset + 8),
+    totalDisks: totalDisks,
+  );
 }
 
 List<ZipEntry> _parseCentralDirectoryEntries({
   required Uint8List data,
   required int entryCount,
   required Object owner,
+  List<int>? partStarts,
+  List<int>? partLengths,
 }) {
   if (entryCount < 0) {
     throw ZipException('Invalid entry count');
@@ -230,12 +267,25 @@ List<ZipEntry> _parseCentralDirectoryEntries({
       throw ZipException('Missing ZIP64 disk number');
     }
     final diskStart = zip64Disk ?? diskStart16;
-    if (diskStart != 0) {
+    final rawLocalHeaderOffset = zip64Offset ?? localOffset32;
+    var localHeaderOffset = rawLocalHeaderOffset;
+    if (partStarts != null) {
+      final starts = partStarts;
+      if (diskStart < 0 || diskStart >= starts.length) {
+        throw ZipException('Entry disk number is outside the archive');
+      }
+      if (partLengths != null && partLengths[diskStart] >= 0) {
+        if (rawLocalHeaderOffset < 0 ||
+            rawLocalHeaderOffset >= partLengths[diskStart]) {
+          throw ZipException('Local header offset is outside its disk');
+        }
+      }
+      localHeaderOffset = starts[diskStart] + rawLocalHeaderOffset;
+    } else if (diskStart != 0) {
       throw ZipException('Multi-disk ZIP archives are not supported');
     }
     final uncompressedSize = zip64Uncompressed ?? uncompressed32;
     final compressedSize = zip64Compressed ?? compressed32;
-    final localHeaderOffset = zip64Offset ?? localOffset32;
     final encrypted =
         (flags & (_flagEncrypted | _flagStrongEncryption)) != 0 || method == 99;
     final name = _decodeEntryText(nameBytes, flags, 'entry name');

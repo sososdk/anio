@@ -7,8 +7,9 @@ archive libraries.
 
 ## Features
 
-- **`ZipReader`** — parse an archive from a `ZipRandomAccess` input or from an
-  in-memory byte buffer with `ZipReader.decodeBytes`.
+- **`ZipReader`** — parse a single-disk archive from a `ZipRandomAccess` input
+  or from an in-memory byte buffer with `ZipReader.decodeBytes`; open ordered
+  multi-disk parts with `ZipReader.openParts`.
 - **`ZipStreamReader`** — sequentially parse a ZIP stream without random
   access, streaming each entry while it is read.
 - **`ZipEntrySource`** — stream decompressed bytes for one entry without
@@ -38,7 +39,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.4.0
+  anzip: ^3.5.0
 ```
 
 ## Quick start
@@ -111,6 +112,14 @@ await reader.close();
 
 // Or only obtain the random-access input.
 final input = await openZipRandomAccess('/path/to/archive.zip');
+
+// Multi-disk / split archive: order parts by disk number, ending with .zip.
+final splitReader = await openZipReaderParts([
+  '/path/to/archive.z01',
+  '/path/to/archive.z02',
+  '/path/to/archive.zip',
+]);
+await splitReader.close();
 ```
 
 `openZipRandomAccess` captures the file length when opened and serializes
@@ -118,6 +127,45 @@ positioned reads on the `RandomAccessFile`; the returned input owns the file
 handle and closes it when `close()` is called. `package:anzip/io.dart` imports
 `dart:io` and must not be imported from web code. For cross-platform file
 access, use `package:anfs/zip.dart` instead.
+
+### Multi-disk / split archives (read-only)
+
+`ZipReader.openParts(List<ZipRandomAccess> parts)` reads a split/multi-disk ZIP
+from ordered parts, with disk 0 first and the `.zip` end-of-central-directory
+part last:
+
+```dart
+final reader = await ZipReader.openParts([
+  ZipRandomAccess.fromBytes(z01Bytes),
+  ZipRandomAccess.fromBytes(zipBytes),
+]);
+try {
+  final entry = reader.entry('large.bin')!;
+  final content = await reader.readBytes(entry);
+  print('${content.length} bytes');
+} finally {
+  await reader.close();
+}
+```
+
+- On a non-empty `parts` list, `openParts` takes ownership of every non-empty
+  part and closes all of them on `close()` or parsing failure. An empty list or
+  an empty part is rejected. The reader captures part lengths when opened;
+  later file growth or truncation is not supported.
+- Multi-disk archives are supported read-only. `ZipReader.open` and
+  `ZipReader.decodeBytes` continue to reject them. Split-archive writing and
+  `updateZip` in-place updates are not supported.
+- Entry local-header offsets, EOCD central-directory offsets, and ZIP64 locator
+  offsets are interpreted relative to their specified disks per the ZIP
+  specification, then mapped into the concatenated logical byte stream.
+  Entries may cross part boundaries and central directory records may span
+  parts. A leading `PK\x07\x08` spanning signature on disk 0 is part of that
+  disk's offsets and needs no special handling by the caller.
+- ZIP64 end records, ZIP64 locators, and central-directory ZIP64 disk-number
+  extra fields are supported; EOCD and its locator must be on the same (last)
+  disk.
+  For multi-disk readers, `ZipEntry.localHeaderOffset` and error `offset` values
+  refer to the concatenated logical stream.
 
 ### Sequential non-seekable streams
 
@@ -291,8 +339,8 @@ how readers classify the entry.
 ## Errors and verification
 
 - `ZipException` signals invalid ZIP structures, unsupported compression
-  methods, encrypted entries, multi-disk archives, CRC32 mismatches, and size
-  mismatches.
+  methods, encrypted entries, malformed or unexpected multi-disk fields, CRC32
+  mismatches, and size mismatches.
 - `StateError` signals closed readers/sources/writers, a failed writer, or a
   source in an error state. Invalid arguments throw `ArgumentError` or
   `RangeError`.
@@ -308,9 +356,10 @@ how readers classify the entry.
 
 ## Notes and limitations
 
-- This release does not support encrypted entries, split/multi-disk archives,
-  or in-place archive modification. `ZipStreamReader` supports sequential,
-  non-seekable local-header parsing but does not parse central directories.
+- This release does not support encrypted entries, multi-disk writing, or
+  in-place archive modification. `ZipReader.openParts` supports read-only
+  multi-disk input. `ZipStreamReader` supports sequential, non-seekable
+  local-header parsing but does not parse central directories.
   `ZipRewriter` rewrites an archive into a new sink instead of modifying bytes
   in place; encrypted and unsupported entries cannot be rewritten.
 - `ZipStreamReader` exposes only local-header metadata. It does not expose
@@ -319,8 +368,9 @@ how readers classify the entry.
   with no signature whose CRC32 equals the descriptor signature cannot be
   identified as unsigned.
 - Encrypted entries are visible in `entries` with `isEncrypted == true`, but
-  `openRead`/`readBytes` throw `ZipException`. Multi-disk archives are
-  rejected at parse time.
+  `openRead`/`readBytes` throw `ZipException`. Multi-disk archives are rejected
+  by `ZipReader.open`/`decodeBytes` and are accepted only by
+  `ZipReader.openParts` with valid disk fields.
 - Entry names, comments, and extra fields are preserved as stored. `anzip`
   does not sanitize paths (`..`, absolute paths, drive letters) or extract
   files; callers that extract archives must validate entry names against
@@ -346,8 +396,9 @@ how readers classify the entry.
 - Custom `externalAttributes` are written as raw 32-bit values. The default
   Unix attributes are `0100644` for files, `040755` plus the DOS directory bit
   for directories, and `0120777` for symbolic links.
-- `ZipReader.open` reads the central directory into memory. Entry data is
-  streamed only while reading an entry.
+- `ZipReader.open` reads the central directory into memory (and `openParts` does
+  the same for multi-disk input). Entry data is streamed only while reading an
+  entry.
 
 ## Development
 

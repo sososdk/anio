@@ -1,3 +1,9 @@
+## 0.4.0
+
+- Added `openZipReaderParts`, `openZipParts`, and corresponding `FileSystem` extensions to `package:anfs/zip.dart` for read-only multi-part ZIP archives.
+- Reuses `ZipReader.openParts` from `anzip ^3.5.0`, per-part random access or memory fallback, and closes all opened inputs on failure or close. `updateZip` remains single-file only.
+- Added cross-platform memory/non-random-access tests and VM real-file multi-part tests.
+
 ## 0.3.0
 
 - Added `updateZip` in `package:anfs/zip.dart` to rewrite a ZIP archive through a temporary sibling file and replace it with `atomicMove`, cleaning up on failure.

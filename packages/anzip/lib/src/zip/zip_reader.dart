@@ -16,10 +16,12 @@ Future<Uint8List> _readExact(
   return data;
 }
 
-/// Reads a ZIP archive from a random-access byte input or an in-memory buffer.
+/// Reads a single-disk or multi-disk ZIP archive from random-access inputs.
 ///
-/// The reader owns the [ZipRandomAccess] passed to [open] and closes it when
-/// [close] is called or when parsing fails.
+/// [open] and [decodeBytes] parse single-disk archives. For multi-disk archives
+/// use [openParts], passing one [ZipRandomAccess] per disk in disk-number order.
+/// The reader owns its input or parts and closes them when [close] is called or
+/// when parsing fails.
 final class ZipReader with CloseGuard {
   ZipReader._({
     required this._input,
@@ -42,12 +44,46 @@ final class ZipReader with CloseGuard {
   final bool _isZip64;
   final int _archiveLength;
 
-  /// Opens and parses the ZIP archive stored in [input].
+  /// Opens and parses a single-disk ZIP archive stored in [input].
   ///
-  /// On success the returned reader owns [input]. On failure, [input] is
-  /// closed before the error is rethrown.
-  static Future<ZipReader> open(ZipRandomAccess input) async {
+  /// Multi-disk archives are rejected; use [openParts] for them. On success the
+  /// returned reader owns [input]. On failure, [input] is closed before the
+  /// error is rethrown.
+  static Future<ZipReader> open(ZipRandomAccess input) =>
+      _openRandomAccess(input);
+
+  /// Opens and parses a multi-disk ZIP archive from ordered [parts].
+  ///
+  /// [parts] must be ordered by disk number, starting with disk 0; the last
+  /// part is normally the `.zip` file containing the end of central directory.
+  /// The list must not be empty and every part must be non-empty. Once this
+  /// method is called with a non-empty list, all parts are owned by the reader:
+  /// [close] closes every part, and parsing failures close every part before
+  /// rethrowing the original error.
+  ///
+  /// This reader is read-only. Split-archive writing, in-place multi-disk
+  /// updates, and encrypted multi-disk entries are not supported. For multi-disk
+  /// readers, [ZipEntry.localHeaderOffset] is an offset in the concatenated
+  /// logical byte stream of all parts.
+  static Future<ZipReader> openParts(List<ZipRandomAccess> parts) async {
+    if (parts.isEmpty) {
+      throw ArgumentError.value(parts, 'parts', 'must not be empty');
+    }
+    final composite = await _MultiPartZipRandomAccess.create(parts);
+    return _openRandomAccess(
+      composite,
+      partStarts: composite.partStarts,
+      partLengths: composite.partLengths,
+    );
+  }
+
+  static Future<ZipReader> _openRandomAccess(
+    ZipRandomAccess input, {
+    List<int>? partStarts,
+    List<int>? partLengths,
+  }) async {
     final ownerToken = Object();
+    final isMultiPart = partStarts != null;
     try {
       final archiveLength = await input.length();
       if (archiveLength < 22) {
@@ -66,41 +102,163 @@ final class ZipReader with CloseGuard {
       final eocd = _parseEocd(tail, eocdIndex);
       var isZip64 = false;
       var entryCount = eocd.totalEntries;
-      var centralDirectoryOffset = eocd.centralDirectoryOffset;
+      var centralDirectoryDisk = eocd.centralDirectoryDisk;
+      var centralDirectoryOffsetInDisk = eocd.centralDirectoryOffset;
       var centralDirectorySize = eocd.centralDirectorySize;
       var centralDirectoryLimit = eocdAbsolute;
-      if (eocd.needsZip64) {
-        isZip64 = true;
-        final locatorOffset = eocdAbsolute - 20;
-        if (locatorOffset < 0) {
-          throw ZipException('Missing ZIP64 end of central directory locator');
+
+      if (isMultiPart) {
+        final starts = partStarts;
+        final lengths = partLengths!;
+        if (starts.isEmpty || lengths.isEmpty) {
+          throw StateError('Missing multi-part layout');
         }
-        final locator = await _readExact(input, locatorOffset, 20);
-        final zip64Offset = _parseZip64Locator(locator, 0);
-        if (zip64Offset < 0 || zip64Offset + 56 > locatorOffset) {
-          throw ZipException('Invalid ZIP64 end of central directory offset');
-        }
-        final zip64Data = await _readExact(input, zip64Offset, 56);
-        final zip64 = _parseZip64Eocd(zip64Data);
-        final recordSize = _readUint64(zip64Data, 4);
-        if (zip64Offset + 12 + recordSize > locatorOffset) {
+        final lastDisk = starts.length - 1;
+        if (eocdAbsolute < starts[lastDisk]) {
           throw ZipException(
-            'ZIP64 end of central directory record overlaps its locator',
+            'End of central directory is not on the last disk',
+            offset: eocdAbsolute,
           );
         }
-        entryCount = zip64.totalEntries;
-        centralDirectoryOffset = zip64.centralDirectoryOffset;
-        centralDirectorySize = zip64.centralDirectorySize;
-        centralDirectoryLimit = zip64Offset;
+
+        if (eocd.needsZip64) {
+          isZip64 = true;
+          final locatorOffsetGlobal = eocdAbsolute - 20;
+          if (locatorOffsetGlobal < starts[lastDisk]) {
+            throw ZipException(
+              'Missing ZIP64 end of central directory locator',
+            );
+          }
+          final locator = await _readExact(input, locatorOffsetGlobal, 20);
+          final locatorInfo = _parseZip64Locator(
+            locator,
+            0,
+            allowMultiDisk: true,
+          );
+          if (locatorInfo.totalDisks != starts.length) {
+            throw ZipException('ZIP64 disk count does not match ZIP parts');
+          }
+          if (locatorInfo.diskWithZip64 >= starts.length) {
+            throw ZipException('ZIP64 locator disk number is out of range');
+          }
+          final zip64Disk = locatorInfo.diskWithZip64;
+          final zip64OffsetGlobal = starts[zip64Disk] + locatorInfo.zip64Offset;
+          if (locatorInfo.zip64Offset < 0 ||
+              locatorInfo.zip64Offset + 56 > lengths[zip64Disk] ||
+              zip64OffsetGlobal + 56 > locatorOffsetGlobal) {
+            throw ZipException('Invalid ZIP64 end of central directory offset');
+          }
+          final zip64Data = await _readExact(input, zip64OffsetGlobal, 56);
+          final zip64 = _parseZip64Eocd(zip64Data, allowMultiDisk: true);
+          final recordSize = _readUint64(zip64Data, 4);
+          if (locatorInfo.zip64Offset + 12 + recordSize > lengths[zip64Disk] ||
+              zip64OffsetGlobal + 12 + recordSize > locatorOffsetGlobal) {
+            throw ZipException(
+              'ZIP64 end of central directory record overlaps its locator',
+            );
+          }
+          if (zip64.diskNumber != locatorInfo.diskWithZip64 ||
+              zip64.diskNumber < 0 ||
+              zip64.centralDirectoryDisk < 0 ||
+              zip64.centralDirectoryDisk >= starts.length) {
+            throw ZipException('Invalid ZIP64 disk number');
+          }
+          if (eocd.diskNumber != _maxUint16 && eocd.diskNumber != lastDisk) {
+            throw ZipException('End of central directory disk mismatch');
+          }
+          if (eocd.centralDirectoryDisk != _maxUint16 &&
+              eocd.centralDirectoryDisk != zip64.centralDirectoryDisk) {
+            throw ZipException('Central directory disk mismatch');
+          }
+          if (eocd.entriesOnDisk != _maxUint16 &&
+              zip64.diskNumber == lastDisk &&
+              eocd.entriesOnDisk != zip64.entriesOnDisk) {
+            throw ZipException('Central directory entry count mismatch');
+          }
+          if (eocd.totalEntries != _maxUint16 &&
+              eocd.totalEntries != zip64.totalEntries) {
+            throw ZipException('Central directory total entry count mismatch');
+          }
+          if (eocd.centralDirectorySize != _maxUint32 &&
+              eocd.centralDirectorySize != zip64.centralDirectorySize) {
+            throw ZipException('Central directory size mismatch');
+          }
+          if (eocd.centralDirectoryOffset != _maxUint32 &&
+              eocd.centralDirectoryOffset != zip64.centralDirectoryOffset) {
+            throw ZipException('Central directory offset mismatch');
+          }
+          entryCount = zip64.totalEntries;
+          centralDirectoryDisk = zip64.centralDirectoryDisk;
+          centralDirectoryOffsetInDisk = zip64.centralDirectoryOffset;
+          centralDirectorySize = zip64.centralDirectorySize;
+          centralDirectoryLimit = zip64OffsetGlobal;
+        } else {
+          if (eocd.diskNumber != lastDisk ||
+              eocd.centralDirectoryDisk >= starts.length ||
+              eocd.entriesOnDisk > eocd.totalEntries) {
+            throw ZipException('Invalid multi-disk end of central directory');
+          }
+          centralDirectoryDisk = eocd.centralDirectoryDisk;
+          centralDirectoryOffsetInDisk = eocd.centralDirectoryOffset;
+          centralDirectoryLimit = eocdAbsolute;
+        }
       } else {
-        if (eocd.diskNumber != 0 ||
-            eocd.centralDirectoryDisk != 0 ||
-            eocd.entriesOnDisk != eocd.totalEntries) {
-          throw ZipException('Multi-disk ZIP archives are not supported');
+        if (eocd.needsZip64) {
+          isZip64 = true;
+          final locatorOffset = eocdAbsolute - 20;
+          if (locatorOffset < 0) {
+            throw ZipException(
+              'Missing ZIP64 end of central directory locator',
+            );
+          }
+          final locator = await _readExact(input, locatorOffset, 20);
+          final locatorInfo = _parseZip64Locator(locator, 0);
+          final zip64Offset = locatorInfo.zip64Offset;
+          if (zip64Offset < 0 || zip64Offset + 56 > locatorOffset) {
+            throw ZipException('Invalid ZIP64 end of central directory offset');
+          }
+          final zip64Data = await _readExact(input, zip64Offset, 56);
+          final zip64 = _parseZip64Eocd(zip64Data);
+          final recordSize = _readUint64(zip64Data, 4);
+          if (zip64Offset + 12 + recordSize > locatorOffset) {
+            throw ZipException(
+              'ZIP64 end of central directory record overlaps its locator',
+            );
+          }
+          entryCount = zip64.totalEntries;
+          centralDirectoryDisk = zip64.centralDirectoryDisk;
+          centralDirectoryOffsetInDisk = zip64.centralDirectoryOffset;
+          centralDirectorySize = zip64.centralDirectorySize;
+          centralDirectoryLimit = zip64Offset;
+        } else {
+          if (eocd.diskNumber != 0 ||
+              eocd.centralDirectoryDisk != 0 ||
+              eocd.entriesOnDisk != eocd.totalEntries) {
+            throw ZipException('Multi-disk ZIP archives are not supported');
+          }
         }
       }
+
+      if (centralDirectoryDisk < 0 ||
+          (isMultiPart && centralDirectoryDisk >= partStarts.length) ||
+          centralDirectoryOffsetInDisk < 0 ||
+          centralDirectorySize < 0) {
+        throw ZipException('Central directory is outside the archive');
+      }
+      final diskCount = isMultiPart ? partStarts.length : 1;
+      if (centralDirectoryDisk >= diskCount) {
+        throw ZipException('Central directory is outside the archive');
+      }
+      final partStart = isMultiPart ? partStarts[centralDirectoryDisk] : 0;
+      if (isMultiPart &&
+          (centralDirectoryOffsetInDisk > partLengths![centralDirectoryDisk] ||
+              (centralDirectorySize > 0 &&
+                  centralDirectoryOffsetInDisk ==
+                      partLengths[centralDirectoryDisk]))) {
+        throw ZipException('Central directory offset is outside its disk');
+      }
+      final centralDirectoryOffset = partStart + centralDirectoryOffsetInDisk;
       if (centralDirectoryOffset < 0 ||
-          centralDirectorySize < 0 ||
           centralDirectoryOffset + centralDirectorySize >
               centralDirectoryLimit) {
         throw ZipException('Central directory is outside the archive');
@@ -116,6 +274,8 @@ final class ZipReader with CloseGuard {
         data: centralData,
         entryCount: entryCount,
         owner: ownerToken,
+        partStarts: isMultiPart ? partStarts : null,
+        partLengths: isMultiPart ? partLengths : null,
       );
       return ZipReader._(
         input: input,
@@ -135,7 +295,8 @@ final class ZipReader with CloseGuard {
     }
   }
 
-  /// Parses a ZIP archive from an in-memory [bytes] buffer synchronously.
+  /// Parses a single-disk ZIP archive from an in-memory [bytes] buffer
+  /// synchronously. Multi-disk archives are rejected; use [openParts].
   ///
   /// The reader retains [bytes] without copying; callers must not modify the
   /// buffer while the reader is in use.
@@ -161,7 +322,8 @@ final class ZipReader with CloseGuard {
       if (locatorOffset < 0) {
         throw ZipException('Missing ZIP64 end of central directory locator');
       }
-      final zip64Offset = _parseZip64Locator(bytes, locatorOffset);
+      final locatorInfo = _parseZip64Locator(bytes, locatorOffset);
+      final zip64Offset = locatorInfo.zip64Offset;
       if (zip64Offset < 0 || zip64Offset + 56 > locatorOffset) {
         throw ZipException('Invalid ZIP64 end of central directory offset');
       }

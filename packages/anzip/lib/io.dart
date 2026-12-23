@@ -38,6 +38,33 @@ Future<ZipReader> openZipReader(String path) async {
   return ZipReader.open(input);
 }
 
+/// Opens and parses a multi-disk ZIP archive from ordered file [paths].
+///
+/// [paths] must be ordered by disk number, starting with disk 0; the last path
+/// is normally the `.zip` file containing the end of central directory. The
+/// returned reader owns all opened file handles and closes them on
+/// [ZipReader.close] or parsing failure. If opening any path fails, previously
+/// opened handles are closed before the original error is rethrown. The list
+/// must not be empty and each file/part must be non-empty.
+Future<ZipReader> openZipReaderParts(List<String> paths) async {
+  final inputs = <ZipRandomAccess>[];
+  try {
+    for (final path in paths) {
+      inputs.add(await openZipRandomAccess(path));
+    }
+  } catch (_) {
+    for (final input in inputs) {
+      try {
+        await input.close();
+      } catch (_) {
+        // Preserve the original error while closing already opened handles.
+      }
+    }
+    rethrow;
+  }
+  return ZipReader.openParts(inputs);
+}
+
 final class _RandomAccessFileZipRandomAccess
     with CloseGuard
     implements ZipRandomAccess {
