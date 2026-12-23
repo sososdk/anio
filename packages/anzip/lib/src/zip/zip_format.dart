@@ -23,6 +23,7 @@ const int _versionMadeByUnix = 0x031E;
 
 const int _externalAttributesFile = 0x81A40000; // 0100644 << 16
 const int _externalAttributesDirectory = 0x41ED0010; // 040755 << 16 | dir
+const int _externalAttributesSymlink = 0xA1FF0000; // 0120777 << 16
 
 int _readUint16(Uint8List data, int offset) {
   if (offset < 0 || offset + 2 > data.length) {

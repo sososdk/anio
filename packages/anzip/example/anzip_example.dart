@@ -6,13 +6,18 @@ import 'package:anzip/anzip.dart';
 Future<void> main() async {
   // Create a ZIP archive in memory.
   final archiveBytes = ZipEncoder(comment: 'anzip example').encodeBytes([
-    ZipEntryData.bytes('hello.txt', utf8.encode('Hello, anzip!\n')),
+    ZipEntryData.bytes(
+      'hello.txt',
+      utf8.encode('Hello, anzip!\n'),
+      extra: const <int>[0x34, 0x12, 0x02, 0x00, 0xAA, 0xBB],
+    ),
     ZipEntryData.bytes(
       'stored.txt',
       utf8.encode('stored without compression'),
       compression: ZipCompression.store,
     ),
     ZipEntryData.directory('empty'),
+    ZipEntryData.symlink('link.txt', 'hello.txt'),
   ]);
 
   // Parse the central directory and stream each file entry.

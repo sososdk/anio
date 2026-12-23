@@ -102,9 +102,13 @@ final class ZipEncoder {
           localHeaderOffset: localHeaderOffset,
           versionMadeBy: _versionMadeByUnix,
           versionNeeded: versionNeeded,
-          externalAttributes: isDirectory
-              ? _externalAttributesDirectory
-              : _externalAttributesFile,
+          externalAttributes:
+              entry.externalAttributes ??
+              (isDirectory
+                  ? _externalAttributesDirectory
+                  : entry.isSymlink
+                  ? _externalAttributesSymlink
+                  : _externalAttributesFile),
           internalAttributes: 0,
           zip64Sizes: zip64Sizes,
         ),

@@ -2,13 +2,14 @@ import 'dart:typed_data';
 
 import 'bit_io.dart';
 import 'compression_engine.dart';
+import 'huffman_builder.dart';
 import 'tables.dart';
 
 /// Pure Dart streaming raw DEFLATE compressor (RFC 1951).
 ///
-/// Uses LZ77 matching with fixed Huffman blocks and falls back to stored
-/// blocks when fixed encoding would be larger. Level `0` emits only stored
-/// blocks; levels `1` to `9` control the hash-chain search depth.
+/// Uses LZ77 matching and chooses the smallest of stored, fixed Huffman, and
+/// dynamic Huffman blocks for each block. Level `0` emits only stored blocks;
+/// levels `1` to `9` control the hash-chain search depth.
 final class DartDeflateEngine implements DeflateEngine {
   /// Creates a compressor with the given compression [level] (`0` to `9`).
   DartDeflateEngine(int level) : _level = _checkLevel(level);
@@ -93,11 +94,16 @@ final class DartDeflateEngine implements DeflateEngine {
     }
     final tokens = _tokenize(block);
     final fixedBits = _fixedBitCount(tokens);
+    final dynamicPlan = _buildDynamicPlan(tokens);
+    final dynamicBits = dynamicPlan?.totalBits;
     final pendingBits = _writer.pendingBitCount;
     final storedBits =
         3 + ((8 - ((pendingBits + 3) & 7)) & 7) + 32 + block.length * 8;
-    if (storedBits <= fixedBits) {
+    if (storedBits <= fixedBits &&
+        (dynamicBits == null || storedBits <= dynamicBits)) {
       _writeStoredBlock(block, finalBlock: finalBlock);
+    } else if (dynamicPlan != null && dynamicBits! < fixedBits) {
+      _writeDynamicBlock(dynamicPlan, tokens, finalBlock: finalBlock);
     } else {
       _writeFixedBlock(tokens, finalBlock: finalBlock);
     }
@@ -166,6 +172,201 @@ final class DartDeflateEngine implements DeflateEngine {
       deflateFixedLiteralCodes[256],
       deflateFixedLiteralLengths[256],
     );
+  }
+
+  _DynamicPlan? _buildDynamicPlan(_Tokens tokens) {
+    final literalFreq = List<int>.filled(286, 0);
+    final distanceFreq = List<int>.filled(30, 0);
+    for (var i = 0; i < tokens.symbols.length; i++) {
+      final symbol = tokens.symbols[i];
+      if (symbol > 285) return null;
+      literalFreq[symbol]++;
+      final distance = tokens.distances[i];
+      if (distance != 0) {
+        final distanceCode = _distanceCode(distance);
+        if (distanceCode > 29) return null;
+        distanceFreq[distanceCode]++;
+      }
+    }
+    literalFreq[256]++; // End-of-block symbol.
+    final List<int> literalLengths;
+    final List<int> distanceLengths;
+    try {
+      literalLengths = buildLengthLimitedLengths(literalFreq, maxBits: 15);
+      distanceLengths = buildLengthLimitedLengths(distanceFreq, maxBits: 15);
+    } on ArgumentError {
+      return null;
+    }
+    var lastLiteral = 285;
+    while (lastLiteral > 0 && literalLengths[lastLiteral] == 0) {
+      lastLiteral--;
+    }
+    final hlit = lastLiteral + 1 < 257 ? 257 : lastLiteral + 1;
+    if (hlit > 286) return null;
+    var lastDistance = 29;
+    while (lastDistance > 0 && distanceLengths[lastDistance] == 0) {
+      lastDistance--;
+    }
+    final hdist = lastDistance + 1 < 2 ? 2 : lastDistance + 1;
+    if (hdist > 30) return null;
+
+    final sequence = <int>[
+      ...literalLengths.sublist(0, hlit),
+      ...distanceLengths.sublist(0, hdist),
+    ];
+    final rleCodes = _encodeCodeLengths(sequence);
+    final codeLengthFreq = List<int>.filled(19, 0);
+    for (final code in rleCodes) {
+      codeLengthFreq[code.symbol]++;
+    }
+    final List<int> codeLengths;
+    try {
+      codeLengths = buildLengthLimitedLengths(codeLengthFreq, maxBits: 7);
+    } on ArgumentError {
+      return null;
+    }
+    var hclen = 4;
+    for (var index = 18; index >= 0; index--) {
+      final symbol = deflateCodeLengthOrder[index];
+      if (codeLengths[symbol] != 0) {
+        if (index + 1 > hclen) hclen = index + 1;
+        break;
+      }
+    }
+    var headerBits = 3 + 5 + 5 + 4 + 3 * hclen;
+    for (final code in rleCodes) {
+      final length = codeLengths[code.symbol];
+      if (length == 0) return null;
+      headerBits += length + code.extraBits;
+    }
+    var dataBits = literalLengths[256];
+    for (var i = 0; i < tokens.symbols.length; i++) {
+      final symbol = tokens.symbols[i];
+      final literalLength = literalLengths[symbol];
+      if (literalLength == 0) return null;
+      dataBits += literalLength;
+      final distance = tokens.distances[i];
+      if (distance != 0) {
+        dataBits += deflateLengthExtra[symbol - 257];
+        final distanceCode = _distanceCode(distance);
+        final distanceLength = distanceLengths[distanceCode];
+        if (distanceLength == 0) return null;
+        dataBits += distanceLength + deflateDistanceExtra[distanceCode];
+      }
+    }
+    return _DynamicPlan(
+      literalLengths: literalLengths,
+      literalCodes: canonicalCodes(literalLengths),
+      distanceLengths: distanceLengths,
+      distanceCodes: canonicalCodes(distanceLengths),
+      codeLengths: codeLengths,
+      codeLengthCodes: canonicalCodes(codeLengths),
+      hlit: hlit,
+      hdist: hdist,
+      hclen: hclen,
+      rleCodes: rleCodes,
+      headerBits: headerBits,
+      dataBits: dataBits,
+    );
+  }
+
+  void _writeDynamicBlock(
+    _DynamicPlan plan,
+    _Tokens tokens, {
+    required bool finalBlock,
+  }) {
+    _writer.writeBits(finalBlock ? 1 : 0, 1);
+    _writer.writeBits(2, 2);
+    _writer.writeBits(plan.hlit - 257, 5);
+    _writer.writeBits(plan.hdist - 1, 5);
+    _writer.writeBits(plan.hclen - 4, 4);
+    for (var index = 0; index < plan.hclen; index++) {
+      _writer.writeBits(plan.codeLengths[deflateCodeLengthOrder[index]], 3);
+    }
+    for (final code in plan.rleCodes) {
+      _writer.writeCode(
+        plan.codeLengthCodes[code.symbol],
+        plan.codeLengths[code.symbol],
+      );
+      if (code.extraBits > 0) {
+        _writer.writeBits(code.extraValue, code.extraBits);
+      }
+    }
+    for (var i = 0; i < tokens.symbols.length; i++) {
+      final symbol = tokens.symbols[i];
+      _writer.writeCode(plan.literalCodes[symbol], plan.literalLengths[symbol]);
+      final distance = tokens.distances[i];
+      if (distance != 0) {
+        final length = tokens.lengths[i];
+        final lengthIndex = symbol - 257;
+        _writer.writeBits(
+          length - deflateLengthBase[lengthIndex],
+          deflateLengthExtra[lengthIndex],
+        );
+        final distanceCode = _distanceCode(distance);
+        _writer.writeCode(
+          plan.distanceCodes[distanceCode],
+          plan.distanceLengths[distanceCode],
+        );
+        _writer.writeBits(
+          distance - deflateDistanceBase[distanceCode],
+          deflateDistanceExtra[distanceCode],
+        );
+      }
+    }
+    _writer.writeCode(plan.literalCodes[256], plan.literalLengths[256]);
+  }
+
+  static List<_RleCode> _encodeCodeLengths(List<int> lengths) {
+    final codes = <_RleCode>[];
+    var index = 0;
+    while (index < lengths.length) {
+      final value = lengths[index];
+      var run = 1;
+      while (index + run < lengths.length && lengths[index + run] == value) {
+        run++;
+      }
+      if (value == 0) {
+        var remaining = run;
+        while (remaining > 0) {
+          if (remaining >= 11) {
+            var take = remaining > 138 ? 138 : remaining;
+            final leftover = remaining - take;
+            if (leftover > 0 && leftover < 3 && take >= 3 + leftover) {
+              take -= 3 - leftover;
+            }
+            codes.add(_RleCode(18, 7, take - 11));
+            remaining -= take;
+          } else if (remaining >= 3) {
+            final take = remaining > 10 ? 10 : remaining;
+            codes.add(_RleCode(17, 3, take - 3));
+            remaining -= take;
+          } else {
+            for (var i = 0; i < remaining; i++) {
+              codes.add(const _RleCode(0, 0, 0));
+            }
+            remaining = 0;
+          }
+        }
+      } else {
+        codes.add(_RleCode(value, 0, 0));
+        var remaining = run - 1;
+        while (remaining > 0) {
+          if (remaining >= 3) {
+            final take = remaining > 6 ? 6 : remaining;
+            codes.add(_RleCode(16, 2, take - 3));
+            remaining -= take;
+          } else {
+            for (var i = 0; i < remaining; i++) {
+              codes.add(_RleCode(value, 0, 0));
+            }
+            remaining = 0;
+          }
+        }
+      }
+      index += run;
+    }
+    return codes;
   }
 
   _Tokens _tokenize(Uint8List block) {
@@ -327,4 +528,44 @@ final class _Tokens {
   final List<int> symbols;
   final List<int> lengths;
   final List<int> distances;
+}
+
+final class _RleCode {
+  const _RleCode(this.symbol, this.extraBits, this.extraValue);
+
+  final int symbol;
+  final int extraBits;
+  final int extraValue;
+}
+
+final class _DynamicPlan {
+  const _DynamicPlan({
+    required this.literalLengths,
+    required this.literalCodes,
+    required this.distanceLengths,
+    required this.distanceCodes,
+    required this.codeLengths,
+    required this.codeLengthCodes,
+    required this.hlit,
+    required this.hdist,
+    required this.hclen,
+    required this.rleCodes,
+    required this.headerBits,
+    required this.dataBits,
+  });
+
+  final List<int> literalLengths;
+  final List<int> literalCodes;
+  final List<int> distanceLengths;
+  final List<int> distanceCodes;
+  final List<int> codeLengths;
+  final List<int> codeLengthCodes;
+  final int hlit;
+  final int hdist;
+  final int hclen;
+  final List<_RleCode> rleCodes;
+  final int headerBits;
+  final int dataBits;
+
+  int get totalBits => headerBits + dataBits;
 }

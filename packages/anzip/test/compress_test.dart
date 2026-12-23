@@ -204,5 +204,36 @@ void main() {
       final output = _inflate(codec.createInflater(), block);
       expect(output, isEmpty);
     });
+
+    test('selects dynamic Huffman blocks for compressible data', () {
+      final data = Uint8List.fromList(
+        utf8.encode('the quick brown fox jumps over the lazy dog. ' * 800),
+      );
+      final compressed = _deflate(codec.createDeflater(6), data);
+      expect((compressed[0] >> 1) & 0x03, 2); // BTYPE = dynamic Huffman.
+      expect(compressed.length, lessThan(data.length ~/ 4));
+      expect(
+        _inflate(codec.createInflater(), compressed, inputChunkSize: 1),
+        data,
+      );
+    });
+
+    test('roundtrips skewed frequencies with long Huffman codes', () {
+      final data = <int>[];
+      var weight = 1;
+      for (var symbol = 0; symbol < 24; symbol++) {
+        for (var i = 0; i < weight && data.length < 32000; i++) {
+          data.add(symbol);
+        }
+        weight = weight < 512 ? weight * 2 : 512;
+      }
+      final bytes = Uint8List.fromList(data);
+      final compressed = _deflate(codec.createDeflater(9), bytes);
+      expect((compressed[0] >> 1) & 0x03, 2);
+      expect(
+        _inflate(codec.createInflater(), compressed, inputChunkSize: 3),
+        bytes,
+      );
+    });
   });
 }

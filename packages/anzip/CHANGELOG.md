@@ -1,3 +1,11 @@
+## 3.2.0
+
+- Added dynamic Huffman block encoding to the pure Dart DEFLATE compressor, choosing the smallest of stored, fixed, and dynamic blocks per block.
+- Added a lookup-table fast path to pure Dart Huffman decoding while preserving streaming and error semantics.
+- Added optional `extra` and `externalAttributes` parameters to `ZipWriter.addBytes`, `addSource`, and `addDirectory`, plus `ZipEntryData` external attributes.
+- Added symbolic-link writing through `ZipWriter.addSymlink` and `ZipEntryData.symlink`, using Store compression and Unix symlink attributes by default.
+- Added tests for dynamic blocks, length-limited Huffman code generation, long-code decoding, extra/attribute roundtrips, symlink writing, and argument validation.
+
 ## 3.1.0
 
 - Added the VM-only `package:anzip/io.dart` entrypoint with `openZipRandomAccess` and `openZipReader` for reading ZIP archives from native files via `dart:io` `RandomAccessFile`.

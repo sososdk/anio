@@ -14,15 +14,18 @@ archive libraries.
   and declared uncompressed size once the entry is fully read.
 - **`ZipWriter`** — write entries to an `anio` `AsyncSink` in streaming
   fashion. Known-size entries use a normal header; `addSource` entries use a
-  data descriptor (general purpose bit 3).
+  data descriptor (general purpose bit 3). Supports custom extra fields,
+  external attributes, and symbolic links.
 - **`ZipEncoder`** — create a ZIP archive synchronously from in-memory
   `ZipEntryData` values.
-- **Compression** — Store (method 0) and Deflate (method 8).
+- **Compression** — Store (method 0) and Deflate (method 8), with stored,
+  fixed-Huffman, and dynamic-Huffman blocks in the pure Dart compressor.
 - **ZIP64** — read and write ZIP64 end-of-central-directory records, locators,
   and ZIP64 extra fields.
 - **Names and metadata** — UTF-8 names (bit 11), CP437 decoding for archives
   without the UTF-8 flag, DOS date/time, entry comments, archive comments,
-  directory entries, and Unix symlink/directory attributes.
+  directory entries, extra fields, custom external attributes, and Unix
+  symlink/directory attributes.
 - **Platforms** — Dart VM, Flutter, and the web (dart2js and dart2wasm). On the
   VM, Deflate/Inflate use `dart:io`'s `RawZLibFilter` via conditional imports;
   on the web they use the pure Dart implementation included in this package.
@@ -31,7 +34,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.1.0
+  anzip: ^3.2.0
 ```
 
 ## Quick start
@@ -151,6 +154,38 @@ ZIP64 values are supported up to `2^53 - 1` so behavior is identical on the
 VM and on JavaScript/WebAssembly targets. Larger values are rejected with
 `ZipException`.
 
+## Extra fields and symbolic links
+
+```dart
+final bytes = ZipEncoder().encodeBytes([
+  ZipEntryData.bytes(
+    'data.txt',
+    utf8.encode('data'),
+    extra: const <int>[0x34, 0x12, 0x02, 0x00, 0xAA, 0xBB],
+    externalAttributes: 0x81A00000, // Optional raw Unix/DOS attributes.
+  ),
+  ZipEntryData.symlink('link.txt', 'data.txt'),
+]);
+
+// Streaming writer equivalents:
+final writer = ZipWriter(sink);
+await writer.addBytes(
+  'data.txt',
+  utf8.encode('data'),
+  extra: const <int>[0x34, 0x12, 0x02, 0x00, 0xAA, 0xBB],
+);
+await writer.addSymlink('link.txt', 'data.txt');
+await writer.close();
+```
+
+Extra fields must contain complete `(id, size, data)` records and must not use
+the ZIP64 (`0x0001`) record, which is generated automatically. Symbolic links
+store their UTF-8 target as the entry content, use Store compression by
+default, and receive Unix attributes `0120777 << 16` unless
+`externalAttributes` overrides them. Custom external attributes are written
+as-is; a custom value that does not encode a symlink/directory mode changes
+how readers classify the entry.
+
 ## Compression and platform notes
 
 - On the VM, `ZipReader`/`ZipWriter`/`ZipEncoder` use `dart:io`'s
@@ -158,9 +193,10 @@ VM and on JavaScript/WebAssembly targets. Larger values are rejected with
 - `package:anzip/io.dart` is an optional VM-only file adapter; it is not
   imported by `package:anzip/anzip.dart` and is not available on the web.
 - On the web, the pure Dart inflater supports stored, fixed-Huffman, and
-  dynamic-Huffman DEFLATE blocks. The pure Dart deflater emits stored blocks
-  or fixed-Huffman blocks with LZ77 matching (it does not build dynamic Huffman
-  trees), so compressed output on the web can be larger than zlib output.
+  dynamic-Huffman DEFLATE blocks and uses a lookup-table fast path for Huffman
+  decoding. The pure Dart deflater chooses the smallest of stored,
+  fixed-Huffman, and dynamic-Huffman blocks for each 32 KiB block, with
+  length-limited Huffman code generation and LZ77 matching.
 - Compression levels `0` to `9` are accepted. Level `0` stores blocks without
   compression; higher levels increase the LZ77 hash-chain search depth. The
   layout of pure Dart output is valid DEFLATE and interoperates with zlib and
@@ -188,8 +224,7 @@ VM and on JavaScript/WebAssembly targets. Larger values are rejected with
 ## Notes and limitations
 
 - This release does not support encrypted entries, split/multi-disk archives,
-  in-place add/remove/comment modification, non-seekable sequential parsing,
-  or writing symbolic links.
+  in-place add/remove/comment modification, or non-seekable sequential parsing.
 - Encrypted entries are visible in `entries` with `isEncrypted == true`, but
   `openRead`/`readBytes` throw `ZipException`. Multi-disk archives are
   rejected at parse time.
@@ -211,9 +246,13 @@ VM and on JavaScript/WebAssembly targets. Larger values are rejected with
 - DOS timestamps have two-second precision and no time zone. The `DateTime`
   fields are used as local wall-clock values without conversion; years must
   be `1980..2107` when writing.
-- Extra fields supplied through `ZipEntryData.extra` must be valid
-  `(id, size, data)` records and must not contain a ZIP64 (`0x0001`) record.
-  Unknown extra fields are preserved as raw bytes on read.
+- Extra fields supplied through `ZipEntryData.extra` or the `extra` parameter
+  of `ZipWriter` methods must be valid `(id, size, data)` records and must not
+  contain a ZIP64 (`0x0001`) record. Unknown extra fields are preserved as raw
+  bytes on read.
+- Custom `externalAttributes` are written as raw 32-bit values. The default
+  Unix attributes are `0100644` for files, `040755` plus the DOS directory bit
+  for directories, and `0120777` for symbolic links.
 - `ZipReader.open` reads the central directory into memory. Entry data is
   streamed only while reading an entry.
 

@@ -169,16 +169,17 @@ final List<int> deflateFixedDistanceLengths = List<int>.unmodifiable(
 );
 
 /// Fixed literal/length canonical codes.
-final List<int> deflateFixedLiteralCodes = _canonicalCodes(
+final List<int> deflateFixedLiteralCodes = canonicalCodes(
   deflateFixedLiteralLengths,
 );
 
 /// Fixed distance canonical codes.
-final List<int> deflateFixedDistanceCodes = _canonicalCodes(
+final List<int> deflateFixedDistanceCodes = canonicalCodes(
   deflateFixedDistanceLengths,
 );
 
-List<int> _canonicalCodes(List<int> lengths) {
+/// Builds canonical Huffman codes for the given per-symbol [lengths].
+List<int> canonicalCodes(List<int> lengths) {
   var maxBits = 0;
   for (final length in lengths) {
     if (length > maxBits) maxBits = length;

@@ -45,6 +45,11 @@ final class ZipWriter with CloseGuard {
   Future<void>? _closeFuture;
 
   /// Adds an in-memory file entry.
+  ///
+  /// [extra] is written to both the local header and central directory; it
+  /// must contain complete `(id, size, data)` records and must not contain a
+  /// ZIP64 (`0x0001`) record. [externalAttributes] overrides the default Unix
+  /// file attributes.
   Future<void> addBytes(
     String name,
     List<int> bytes, {
@@ -52,6 +57,8 @@ final class ZipWriter with CloseGuard {
     int? compressionLevel,
     DateTime? lastModified,
     String? comment,
+    List<int>? extra,
+    int? externalAttributes,
   }) {
     checkOpen();
     if (name.endsWith('/')) {
@@ -65,6 +72,14 @@ final class ZipWriter with CloseGuard {
     final encoded = _encodeEntryNameAndComment(name, comment);
     final dosDateTime = _encodeDosDateTime(lastModified ?? DateTime.now());
     final data = Uint8List.fromList(bytes);
+    final userExtra = _copyUserExtra(extra);
+    _checkUserExtraLength(
+      userExtra,
+      _zip64 || data.length >= _maxUint32 ? _zip64ExtraLength : 0,
+    );
+    final attributes =
+        _validateExternalAttributes(externalAttributes) ??
+        _externalAttributesFile;
     return _queue.schedule(
       () => _addBytes(
         name: name,
@@ -73,6 +88,8 @@ final class ZipWriter with CloseGuard {
         compression: compression,
         level: level,
         data: data,
+        userExtra: userExtra,
+        externalAttributes: attributes,
       ),
     );
   }
@@ -81,6 +98,11 @@ final class ZipWriter with CloseGuard {
   ///
   /// The writer does not close [source]. The entry uses a data descriptor
   /// because its sizes are not known before the source is consumed.
+  ///
+  /// [extra] is written to both the local header and central directory; it
+  /// must contain complete `(id, size, data)` records and must not contain a
+  /// ZIP64 (`0x0001`) record. [externalAttributes] overrides the default Unix
+  /// file attributes.
   Future<void> addSource(
     String name,
     AsyncSource source, {
@@ -88,6 +110,8 @@ final class ZipWriter with CloseGuard {
     int? compressionLevel,
     DateTime? lastModified,
     String? comment,
+    List<int>? extra,
+    int? externalAttributes,
   }) {
     checkOpen();
     if (name.endsWith('/')) {
@@ -100,6 +124,11 @@ final class ZipWriter with CloseGuard {
     final level = _resolveLevel(compression, compressionLevel);
     final encoded = _encodeEntryNameAndComment(name, comment);
     final dosDateTime = _encodeDosDateTime(lastModified ?? DateTime.now());
+    final userExtra = _copyUserExtra(extra);
+    _checkUserExtraLength(userExtra, _zip64 ? _zip64ExtraLength : 0);
+    final attributes =
+        _validateExternalAttributes(externalAttributes) ??
+        _externalAttributesFile;
     return _queue.schedule(
       () => _addSource(
         name: name,
@@ -108,17 +137,23 @@ final class ZipWriter with CloseGuard {
         compression: compression,
         level: level,
         source: source,
+        userExtra: userExtra,
+        externalAttributes: attributes,
       ),
     );
   }
 
   /// Adds an empty directory entry.
   ///
-  /// A trailing `/` is appended to [name] when missing.
+  /// A trailing `/` is appended to [name] when missing. [extra] must contain
+  /// complete `(id, size, data)` records and must not contain a ZIP64 record.
+  /// [externalAttributes] overrides the default Unix directory attributes.
   Future<void> addDirectory(
     String name, {
     DateTime? lastModified,
     String? comment,
+    List<int>? extra,
+    int? externalAttributes,
   }) {
     checkOpen();
     if (name.isEmpty) {
@@ -127,11 +162,70 @@ final class ZipWriter with CloseGuard {
     final directoryName = name.endsWith('/') ? name : '$name/';
     final encoded = _encodeEntryNameAndComment(directoryName, comment);
     final dosDateTime = _encodeDosDateTime(lastModified ?? DateTime.now());
+    final userExtra = _copyUserExtra(extra);
+    _checkUserExtraLength(userExtra, _zip64 ? _zip64ExtraLength : 0);
+    final attributes =
+        _validateExternalAttributes(externalAttributes) ??
+        _externalAttributesDirectory;
     return _queue.schedule(
       () => _addDirectory(
         directoryName,
         encoded: encoded,
         dosDateTime: dosDateTime,
+        userExtra: userExtra,
+        externalAttributes: attributes,
+      ),
+    );
+  }
+
+  /// Adds a symbolic-link entry whose content is the UTF-8 [target].
+  ///
+  /// Symbolic links default to Store compression and Unix symlink attributes
+  /// (`0120777 << 16`). [name] must not end with `/` and [target] must not be
+  /// empty. [extra] must not contain a ZIP64 (`0x0001`) record.
+  Future<void> addSymlink(
+    String name,
+    String target, {
+    ZipCompression compression = ZipCompression.store,
+    int? compressionLevel,
+    DateTime? lastModified,
+    String? comment,
+    List<int>? extra,
+    int? externalAttributes,
+  }) {
+    checkOpen();
+    if (name.endsWith('/')) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'file entry name must not end with "/"',
+      );
+    }
+    if (target.isEmpty) {
+      throw ArgumentError.value(target, 'target', 'must not be empty');
+    }
+    final level = _resolveLevel(compression, compressionLevel);
+    final encoded = _encodeEntryNameAndComment(name, comment);
+    final dosDateTime = _encodeDosDateTime(lastModified ?? DateTime.now());
+    final data = Uint8List.fromList(utf8.encode(target));
+    final userExtra = _copyUserExtra(extra);
+    _checkUserExtraLength(
+      userExtra,
+      _zip64 || data.length >= _maxUint32 ? _zip64ExtraLength : 0,
+    );
+    final attributes =
+        _validateExternalAttributes(externalAttributes) ??
+        _externalAttributesSymlink;
+    return _queue.schedule(
+      () => _addBytes(
+        name: name,
+        encoded: encoded,
+        dosDateTime: dosDateTime,
+        compression: compression,
+        level: level,
+        data: data,
+        userExtra: userExtra,
+        externalAttributes: attributes,
       ),
     );
   }
@@ -143,21 +237,29 @@ final class ZipWriter with CloseGuard {
     required ZipCompression compression,
     required int level,
     required Uint8List data,
+    required Uint8List userExtra,
+    required int externalAttributes,
   }) async {
     _throwIfFailed();
-    _reserveName(name);
     final compressed = _compressBytes(compression, level, data);
     final crc32 = Crc32.compute(data);
     final zip64Sizes =
         _zip64 || data.length >= _maxUint32 || compressed.length >= _maxUint32;
     final flags = encoded.flags;
     final versionNeeded = zip64Sizes ? _versionZip64 : _versionDefault;
-    final extra = zip64Sizes
+    final zip64Extra = zip64Sizes
         ? _buildZip64Extra(
             uncompressedSize: data.length,
             compressedSize: compressed.length,
           )
         : Uint8List(0);
+    final extra = _concatBytes(<Uint8List>[zip64Extra, userExtra]);
+    final localHeaderOffset = _offset;
+    _checkCentralExtraLength(
+      userExtra,
+      zip64Sizes: zip64Sizes,
+      localHeaderOffset: localHeaderOffset,
+    );
     final header = _encodeLocalHeader(
       versionNeeded: versionNeeded,
       flags: flags,
@@ -169,7 +271,7 @@ final class ZipWriter with CloseGuard {
       nameBytes: encoded.nameBytes,
       extra: extra,
     );
-    final localHeaderOffset = _offset;
+    _reserveName(name);
     try {
       await _writeBytes(header);
       await _writeBytes(compressed);
@@ -181,7 +283,7 @@ final class ZipWriter with CloseGuard {
       _WrittenEntry(
         nameBytes: encoded.nameBytes,
         commentBytes: encoded.commentBytes,
-        userExtra: Uint8List(0),
+        userExtra: userExtra,
         flags: flags,
         method: compression.method,
         dosDateTime: dosDateTime,
@@ -191,7 +293,7 @@ final class ZipWriter with CloseGuard {
         localHeaderOffset: localHeaderOffset,
         versionMadeBy: _versionMadeByUnix,
         versionNeeded: versionNeeded,
-        externalAttributes: _externalAttributesFile,
+        externalAttributes: externalAttributes,
         internalAttributes: 0,
         zip64Sizes: zip64Sizes,
       ),
@@ -205,15 +307,23 @@ final class ZipWriter with CloseGuard {
     required ZipCompression compression,
     required int level,
     required AsyncSource source,
+    required Uint8List userExtra,
+    required int externalAttributes,
   }) async {
     _throwIfFailed();
-    _reserveName(name);
     final zip64Sizes = _zip64;
     final flags = encoded.flags | _flagDataDescriptor;
     final versionNeeded = zip64Sizes ? _versionZip64 : _versionDefault;
-    final extra = zip64Sizes
+    final zip64Extra = zip64Sizes
         ? _buildZip64Extra(uncompressedSize: 0, compressedSize: 0)
         : Uint8List(0);
+    final extra = _concatBytes(<Uint8List>[zip64Extra, userExtra]);
+    final localHeaderOffset = _offset;
+    _checkCentralExtraLength(
+      userExtra,
+      zip64Sizes: zip64Sizes,
+      localHeaderOffset: localHeaderOffset,
+    );
     final header = _encodeLocalHeader(
       versionNeeded: versionNeeded,
       flags: flags,
@@ -225,7 +335,7 @@ final class ZipWriter with CloseGuard {
       nameBytes: encoded.nameBytes,
       extra: extra,
     );
-    final localHeaderOffset = _offset;
+    _reserveName(name);
     DeflateEngine? engine;
     if (compression == ZipCompression.deflate) {
       engine = createDefaultCompressionCodec().createDeflater(level);
@@ -301,7 +411,7 @@ final class ZipWriter with CloseGuard {
         _WrittenEntry(
           nameBytes: encoded.nameBytes,
           commentBytes: encoded.commentBytes,
-          userExtra: Uint8List(0),
+          userExtra: userExtra,
           flags: flags,
           method: compression.method,
           dosDateTime: dosDateTime,
@@ -311,7 +421,7 @@ final class ZipWriter with CloseGuard {
           localHeaderOffset: localHeaderOffset,
           versionMadeBy: _versionMadeByUnix,
           versionNeeded: versionNeeded,
-          externalAttributes: _externalAttributesFile,
+          externalAttributes: externalAttributes,
           internalAttributes: 0,
           zip64Sizes: zip64Sizes,
         ),
@@ -328,14 +438,22 @@ final class ZipWriter with CloseGuard {
     String name, {
     required _EncodedName encoded,
     required int dosDateTime,
+    required Uint8List userExtra,
+    required int externalAttributes,
   }) async {
     _throwIfFailed();
-    _reserveName(name);
     final zip64Sizes = _zip64;
     final versionNeeded = zip64Sizes ? _versionZip64 : _versionDefault;
-    final extra = zip64Sizes
+    final zip64Extra = zip64Sizes
         ? _buildZip64Extra(uncompressedSize: 0, compressedSize: 0)
         : Uint8List(0);
+    final extra = _concatBytes(<Uint8List>[zip64Extra, userExtra]);
+    final localHeaderOffset = _offset;
+    _checkCentralExtraLength(
+      userExtra,
+      zip64Sizes: zip64Sizes,
+      localHeaderOffset: localHeaderOffset,
+    );
     final header = _encodeLocalHeader(
       versionNeeded: versionNeeded,
       flags: encoded.flags,
@@ -347,7 +465,7 @@ final class ZipWriter with CloseGuard {
       nameBytes: encoded.nameBytes,
       extra: extra,
     );
-    final localHeaderOffset = _offset;
+    _reserveName(name);
     try {
       await _writeBytes(header);
     } catch (error, stackTrace) {
@@ -358,7 +476,7 @@ final class ZipWriter with CloseGuard {
       _WrittenEntry(
         nameBytes: encoded.nameBytes,
         commentBytes: encoded.commentBytes,
-        userExtra: Uint8List(0),
+        userExtra: userExtra,
         flags: encoded.flags,
         method: ZipCompression.store.method,
         dosDateTime: dosDateTime,
@@ -368,7 +486,7 @@ final class ZipWriter with CloseGuard {
         localHeaderOffset: localHeaderOffset,
         versionMadeBy: _versionMadeByUnix,
         versionNeeded: versionNeeded,
-        externalAttributes: _externalAttributesDirectory,
+        externalAttributes: externalAttributes,
         internalAttributes: 0,
         zip64Sizes: zip64Sizes,
       ),
@@ -385,6 +503,29 @@ final class ZipWriter with CloseGuard {
   void _reserveName(String name) {
     if (!_names.add(name)) {
       throw ArgumentError.value(name, 'name', 'duplicate entry name');
+    }
+  }
+
+  static const int _zip64ExtraLength = 20;
+
+  static void _checkUserExtraLength(Uint8List userExtra, int zip64ExtraLength) {
+    if (userExtra.length + zip64ExtraLength > _maxUint16) {
+      throw ZipException('Local extra field exceeds 65535 bytes');
+    }
+  }
+
+  static void _checkCentralExtraLength(
+    Uint8List userExtra, {
+    required bool zip64Sizes,
+    required int localHeaderOffset,
+  }) {
+    var extraLength = userExtra.length;
+    if (zip64Sizes) extraLength += _zip64ExtraLength;
+    if (localHeaderOffset >= _maxUint32) {
+      extraLength += zip64Sizes ? 8 : 12;
+    }
+    if (extraLength > _maxUint16) {
+      throw ZipException('Extra field exceeds 65535 bytes');
     }
   }
 

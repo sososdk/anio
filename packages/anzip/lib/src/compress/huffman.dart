@@ -1,8 +1,16 @@
+import 'dart:typed_data';
+
 import 'bit_io.dart';
 
 /// Decoder for a canonical Huffman code.
 final class HuffmanDecoder {
-  HuffmanDecoder._(this._counts, this._symbols, this.maxBits);
+  HuffmanDecoder._(
+    this._counts,
+    this._symbols,
+    this.maxBits,
+    this._tableBits,
+    this._table,
+  );
 
   /// Builds a decoder from per-symbol code [lengths].
   ///
@@ -45,15 +53,39 @@ final class HuffmanDecoder {
         symbols[next[length]++] = symbol;
       }
     }
+    final tableBits = maxBits < 9 ? maxBits : 9;
+    final table = Uint32List(1 << tableBits);
+    final nextCode = List<int>.filled(maxBits + 1, 0);
+    var code = 0;
+    for (var bits = 1; bits <= maxBits; bits++) {
+      code = (code + counts[bits - 1]) << 1;
+      nextCode[bits] = code;
+    }
+    for (var symbol = 0; symbol < lengths.length; symbol++) {
+      final length = lengths[symbol];
+      if (length == 0) continue;
+      final symbolCode = nextCode[length]++;
+      if (length > tableBits) continue;
+      final reversed = _reverseBits(symbolCode, length);
+      final entry = (length << 16) | symbol;
+      final step = 1 << length;
+      for (var index = reversed; index < table.length; index += step) {
+        table[index] = entry;
+      }
+    }
     return HuffmanDecoder._(
       List<int>.unmodifiable(counts),
       List<int>.unmodifiable(symbols),
       maxBits,
+      tableBits,
+      table,
     );
   }
 
   final List<int> _counts;
   final List<int> _symbols;
+  final int _tableBits;
+  final Uint32List _table;
 
   /// The maximum code length in bits.
   final int maxBits;
@@ -74,16 +106,23 @@ final class HuffmanDecoder {
       if (!reader.ensureBits(1)) {
         throw const FormatException('Unexpected end of deflate stream');
       }
+      return _decodeBitwise(reader);
     }
+    final entry = _table[reader.peekBits(_tableBits)];
+    if (entry != 0) {
+      final length = entry >>> 16;
+      reader.readBits(length);
+      return entry & 0xFFFF;
+    }
+    return _decodeBitwise(reader);
+  }
+
+  int _decodeBitwise(BitReader reader) {
     var code = 0;
     var first = 0;
     var index = 0;
     for (var length = 1; length <= maxBits; length++) {
       if (!reader.ensureBits(1)) {
-        if (!endOfInput) {
-          reader.restore(mark);
-          return null;
-        }
         throw const FormatException('Truncated Huffman code');
       }
       code = (code << 1) | reader.readBits(1);
@@ -96,5 +135,14 @@ final class HuffmanDecoder {
       first = (first + count) << 1;
     }
     throw const FormatException('Invalid Huffman code');
+  }
+
+  static int _reverseBits(int value, int length) {
+    var result = 0;
+    for (var index = 0; index < length; index++) {
+      result = (result << 1) | (value & 1);
+      value >>>= 1;
+    }
+    return result;
   }
 }

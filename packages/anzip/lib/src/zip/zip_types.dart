@@ -152,10 +152,13 @@ final class ZipEntryData {
     DateTime? lastModified,
     this.comment,
     List<int>? extra,
+    int? externalAttributes,
   }) : data = Uint8List.fromList(bytes),
        extra = extra == null ? Uint8List(0) : Uint8List.fromList(extra),
        lastModified = lastModified ?? DateTime.now(),
-       isDirectory = false {
+       isDirectory = false,
+       isSymlink = false,
+       externalAttributes = _validateExternalAttributes(externalAttributes) {
     if (name.endsWith('/')) {
       throw ArgumentError.value(
         name,
@@ -173,13 +176,49 @@ final class ZipEntryData {
     DateTime? lastModified,
     this.comment,
     List<int>? extra,
+    int? externalAttributes,
   }) : name = name.endsWith('/') ? name : '$name/',
        data = Uint8List(0),
        extra = extra == null ? Uint8List(0) : Uint8List.fromList(extra),
        lastModified = lastModified ?? DateTime.now(),
        compression = ZipCompression.store,
        compressionLevel = 0,
-       isDirectory = true;
+       isDirectory = true,
+       isSymlink = false,
+       externalAttributes = _validateExternalAttributes(externalAttributes);
+
+  /// Creates a symbolic-link entry whose content is the UTF-8 [target].
+  ///
+  /// Symbolic links default to Store compression and Unix symlink attributes
+  /// (`0120777 << 16`). [name] must not end with `/` and [target] must not be
+  /// empty.
+  ZipEntryData.symlink(
+    String name,
+    String target, {
+    this.compression = ZipCompression.store,
+    this.compressionLevel = 6,
+    DateTime? lastModified,
+    this.comment,
+    List<int>? extra,
+    int? externalAttributes,
+  }) : name = name,
+       data = Uint8List.fromList(utf8.encode(target)),
+       extra = extra == null ? Uint8List(0) : Uint8List.fromList(extra),
+       lastModified = lastModified ?? DateTime.now(),
+       isDirectory = false,
+       isSymlink = true,
+       externalAttributes = _validateExternalAttributes(externalAttributes) {
+    if (name.endsWith('/')) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'file entry name must not end with "/"',
+      );
+    }
+    if (target.isEmpty) {
+      throw ArgumentError.value(target, 'target', 'must not be empty');
+    }
+  }
 
   /// Entry name stored in the archive.
   final String name;
@@ -204,4 +243,28 @@ final class ZipEntryData {
 
   /// Whether this entry is a directory.
   final bool isDirectory;
+
+  /// Whether this entry represents a symbolic link.
+  final bool isSymlink;
+
+  /// Optional raw external attributes (`0..0xFFFFFFFF`).
+  ///
+  /// When `null`, the encoder uses the default Unix attributes for the entry
+  /// kind: directory, symbolic link, or regular file.
+  final int? externalAttributes;
+}
+
+int? _validateExternalAttributes(int? value) {
+  if (value == null) return null;
+  if (value < 0 || value > _maxUint32) {
+    throw RangeError.range(value, 0, _maxUint32, 'externalAttributes');
+  }
+  return value;
+}
+
+Uint8List _copyUserExtra(List<int>? extra) {
+  if (extra == null || extra.isEmpty) return Uint8List(0);
+  final bytes = Uint8List.fromList(extra);
+  _validateExtra(bytes);
+  return bytes;
 }

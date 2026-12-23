@@ -728,6 +728,370 @@ void main() {
       },
     );
   });
+
+  group('extra fields, attributes and symlinks', () {
+    test('writes extra fields to local and central headers', () async {
+      const extra = <int>[0x34, 0x12, 0x02, 0x00, 0xAA, 0xBB];
+      final sink = _CollectingSink();
+      final writer = ZipWriter(sink);
+      await writer.addBytes('a.txt', utf8.encode('data'), extra: extra);
+      await writer.addSource(
+        'b.txt',
+        _ChunkedSource(utf8.encode('stream')),
+        extra: extra,
+      );
+      await writer.addDirectory('dir', extra: extra);
+      await writer.close();
+
+      final bytes = sink.takeBytes();
+      final reader = ZipReader.decodeBytes(bytes);
+      for (final name in <String>['a.txt', 'b.txt', 'dir/']) {
+        expect(reader.entry(name)!.extra, extra);
+      }
+      final local = _findSignature(bytes, 0x04034B50);
+      final nameLength = bytes[local + 26] + bytes[local + 27] * 0x100;
+      final extraLength = bytes[local + 28] + bytes[local + 29] * 0x100;
+      expect(extraLength, extra.length);
+      expect(
+        bytes.sublist(
+          local + 30 + nameLength,
+          local + 30 + nameLength + extraLength,
+        ),
+        extra,
+      );
+      expect(
+        await reader.readBytes(reader.entry('a.txt')!),
+        utf8.encode('data'),
+      );
+      expect(
+        await reader.readBytes(reader.entry('b.txt')!),
+        utf8.encode('stream'),
+      );
+    });
+
+    test('supports custom external attributes and defaults', () async {
+      final bytes = ZipEncoder().encodeBytes([
+        ZipEntryData.bytes('file.txt', const <int>[1]),
+        ZipEntryData.bytes('custom.txt', const <int>[
+          2,
+        ], externalAttributes: 0x81A00000),
+        ZipEntryData.directory('dir'),
+        ZipEntryData.directory('custom-dir', externalAttributes: 0x41C00010),
+        ZipEntryData.symlink('link', 'target'),
+      ]);
+      final reader = ZipReader.decodeBytes(bytes);
+      expect(reader.entry('file.txt')!.externalAttributes, 0x81A40000);
+      expect(reader.entry('custom.txt')!.externalAttributes, 0x81A00000);
+      expect(reader.entry('dir/')!.externalAttributes, 0x41ED0010);
+      expect(reader.entry('custom-dir/')!.externalAttributes, 0x41C00010);
+      final link = reader.entry('link')!;
+      expect(link.externalAttributes, 0xA1FF0000);
+      expect(link.isSymlink, isTrue);
+      expect(link.isDirectory, isFalse);
+
+      final sink = _CollectingSink();
+      final writer = ZipWriter(sink);
+      await writer.addBytes('w.txt', const <int>[
+        3,
+      ], externalAttributes: 0x81A00000);
+      await writer.addDirectory('wdir', externalAttributes: 0x41C00010);
+      await writer.close();
+      final written = ZipReader.decodeBytes(sink.takeBytes());
+      expect(written.entry('w.txt')!.externalAttributes, 0x81A00000);
+      expect(written.entry('wdir/')!.externalAttributes, 0x41C00010);
+    });
+
+    test('writes symlinks with encoder and writer', () async {
+      final encoded = ZipEncoder().encodeBytes([
+        ZipEntryData.symlink(
+          'link',
+          'docs/target.txt',
+          comment: 'symlink comment',
+          extra: const <int>[0x34, 0x12, 0x02, 0x00, 0xAA, 0xBB],
+        ),
+      ]);
+      final encodedReader = ZipReader.decodeBytes(encoded);
+      final encodedLink = encodedReader.entry('link')!;
+      expect(encodedLink.isSymlink, isTrue);
+      expect(encodedLink.isDirectory, isFalse);
+      expect(encodedLink.compression, ZipCompression.store);
+      expect(encodedLink.comment, 'symlink comment');
+      expect(encodedLink.extra, const <int>[
+        0x34,
+        0x12,
+        0x02,
+        0x00,
+        0xAA,
+        0xBB,
+      ]);
+      expect(
+        await encodedReader.readBytes(encodedLink),
+        utf8.encode('docs/target.txt'),
+      );
+
+      final sink = _CollectingSink();
+      final writer = ZipWriter(sink);
+      await writer.addSymlink('link-store', 'target-store');
+      await writer.addSymlink(
+        'link-deflate',
+        'target-deflate' * 20,
+        compression: ZipCompression.deflate,
+      );
+      await writer.close();
+      final reader = ZipReader.decodeBytes(sink.takeBytes());
+      final storeLink = reader.entry('link-store')!;
+      expect(storeLink.isSymlink, isTrue);
+      expect(storeLink.compression, ZipCompression.store);
+      expect(storeLink.externalAttributes, 0xA1FF0000);
+      expect(await reader.readBytes(storeLink), utf8.encode('target-store'));
+      final deflateLink = reader.entry('link-deflate')!;
+      expect(deflateLink.isSymlink, isTrue);
+      expect(deflateLink.compression, ZipCompression.deflate);
+      expect(
+        await reader.readBytes(deflateLink),
+        utf8.encode('target-deflate' * 20),
+      );
+    });
+
+    test('validates extra, attributes and symlink arguments', () async {
+      expect(
+        () => ZipEntryData.symlink('link/', 'target'),
+        throwsArgumentError,
+      );
+      expect(() => ZipEntryData.symlink('link', ''), throwsArgumentError);
+      expect(
+        () => ZipEntryData.bytes('x', const <int>[1], externalAttributes: -1),
+        throwsRangeError,
+      );
+      expect(
+        () => ZipEntryData.bytes('x', const <int>[
+          1,
+        ], externalAttributes: 0x100000000),
+        throwsRangeError,
+      );
+
+      final sink = _CollectingSink();
+      final writer = ZipWriter(sink);
+      expect(
+        () => writer.addBytes('x', const <int>[1], extra: const <int>[1, 2]),
+        throwsArgumentError,
+      );
+      expect(
+        () => writer.addBytes(
+          'x',
+          const <int>[1],
+          extra: const <int>[1, 0, 0, 0],
+        ),
+        throwsArgumentError,
+      );
+      expect(() => writer.addSymlink('link/', 'target'), throwsArgumentError);
+      expect(() => writer.addSymlink('link', ''), throwsArgumentError);
+      expect(
+        () => writer.addBytes('x', const <int>[
+          1,
+        ], externalAttributes: 0x100000000),
+        throwsRangeError,
+      );
+      await writer.addSymlink('ok-link', 'target');
+      await expectLater(
+        writer.addSymlink('ok-link', 'other'),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(
+        () => writer.addBytes('too-long', const <int>[
+          1,
+        ], extra: List<int>.filled(65536, 0)),
+        throwsA(isA<ZipException>()),
+      );
+      await writer.addBytes('too-long', const <int>[2]);
+      await writer.addBytes('still-works', const <int>[3]);
+      await writer.close();
+
+      expect(
+        () => ZipEncoder().encodeBytes([
+          ZipEntryData.bytes('x', const <int>[
+            1,
+          ], extra: List<int>.filled(65536, 0)),
+        ]),
+        throwsA(isA<ZipException>()),
+      );
+    });
+
+    test(
+      'validates extra and attributes on source, directory and symlink',
+      () async {
+        final sink = _CollectingSink();
+        final writer = ZipWriter(sink);
+        expect(
+          () => writer.addSource(
+            's',
+            _ChunkedSource(Uint8List(1)),
+            extra: const <int>[1, 2],
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => writer.addDirectory('d', extra: const <int>[1, 0, 0, 0]),
+          throwsArgumentError,
+        );
+        expect(
+          () => writer.addSymlink('l', 'target', extra: const <int>[1, 2]),
+          throwsArgumentError,
+        );
+        await writer.addSource(
+          's',
+          _ChunkedSource(utf8.encode('source')),
+          externalAttributes: 0x81A00000,
+        );
+        await writer.addSymlink('l', 'target', externalAttributes: 0x81A00000);
+        await writer.addDirectory('d', externalAttributes: 0x41C00010);
+        await writer.close();
+
+        final reader = ZipReader.decodeBytes(sink.takeBytes());
+        expect(reader.entry('s')!.externalAttributes, 0x81A00000);
+        expect(reader.entry('l')!.externalAttributes, 0x81A00000);
+        expect(reader.entry('l')!.isSymlink, isFalse);
+        expect(reader.entry('d/')!.externalAttributes, 0x41C00010);
+        expect(
+          await reader.readBytes(reader.entry('s')!),
+          utf8.encode('source'),
+        );
+        expect(
+          await reader.readBytes(reader.entry('l')!),
+          utf8.encode('target'),
+        );
+      },
+    );
+
+    test('validates ZIP64 extra length boundaries and name retries', () async {
+      Uint8List validExtra(int length) {
+        final bytes = Uint8List(length);
+        final size = length - 4;
+        bytes[0] = 0x34;
+        bytes[1] = 0x12;
+        bytes[2] = size & 0xFF;
+        bytes[3] = (size >>> 8) & 0xFF;
+        return bytes;
+      }
+
+      final maxZip64Extra = validExtra(65515);
+      final tooLongZip64Extra = validExtra(65516);
+      final sink = _CollectingSink();
+      final writer = ZipWriter(sink, zip64: true);
+      expect(
+        () => writer.addBytes('a', const <int>[1], extra: tooLongZip64Extra),
+        throwsA(isA<ZipException>()),
+      );
+      await writer.addBytes('a', const <int>[1], extra: maxZip64Extra);
+      expect(
+        () => writer.addSource(
+          's',
+          _ChunkedSource(Uint8List.fromList(const <int>[2])),
+          extra: tooLongZip64Extra,
+        ),
+        throwsA(isA<ZipException>()),
+      );
+      await writer.addSource(
+        's',
+        _ChunkedSource(Uint8List.fromList(const <int>[2])),
+        extra: maxZip64Extra,
+      );
+      expect(
+        () => writer.addDirectory('d', extra: tooLongZip64Extra),
+        throwsA(isA<ZipException>()),
+      );
+      await writer.addDirectory('d', extra: maxZip64Extra);
+      expect(
+        () => writer.addSymlink('l', 'target', extra: tooLongZip64Extra),
+        throwsA(isA<ZipException>()),
+      );
+      await writer.addSymlink('l', 'target', extra: maxZip64Extra);
+      await writer.close();
+
+      final reader = ZipReader.decodeBytes(sink.takeBytes());
+      for (final name in <String>['a', 's', 'd/', 'l']) {
+        final entry = reader.entry(name)!;
+        expect(entry.extra.length, 65535);
+        expect(entry.extra.sublist(20), maxZip64Extra);
+      }
+      expect(await reader.readBytes(reader.entry('a')!), const <int>[1]);
+      expect(await reader.readBytes(reader.entry('s')!), const <int>[2]);
+      expect(await reader.readBytes(reader.entry('l')!), utf8.encode('target'));
+
+      final nonZipSink = _CollectingSink();
+      final nonZipWriter = ZipWriter(nonZipSink);
+      expect(
+        () => nonZipWriter.addSource(
+          's',
+          _ChunkedSource(Uint8List.fromList(const <int>[3])),
+          extra: List<int>.filled(65536, 0),
+        ),
+        throwsA(isA<ZipException>()),
+      );
+      await nonZipWriter.addSource(
+        's',
+        _ChunkedSource(Uint8List.fromList(const <int>[3])),
+      );
+      await nonZipWriter.close();
+      final nonZipReader = ZipReader.decodeBytes(nonZipSink.takeBytes());
+      expect(await nonZipReader.readBytes(nonZipReader.entry('s')!), [3]);
+    });
+
+    test(
+      'combines ZIP64 extra with user extra and accepts 65535 bytes',
+      () async {
+        const userExtra = <int>[0x34, 0x12, 0x02, 0x00, 0xAA, 0xBB];
+        final sink = _CollectingSink();
+        final writer = ZipWriter(sink, zip64: true);
+        await writer.addBytes('a.txt', utf8.encode('a'), extra: userExtra);
+        await writer.addSource(
+          'b.txt',
+          _ChunkedSource(utf8.encode('b')),
+          extra: userExtra,
+        );
+        await writer.addDirectory('d', extra: userExtra);
+        await writer.addSymlink('l', 'target', extra: userExtra);
+        await writer.close();
+
+        final reader = ZipReader.decodeBytes(sink.takeBytes());
+        for (final name in <String>['a.txt', 'b.txt', 'd/', 'l']) {
+          final entry = reader.entry(name)!;
+          expect(entry.isZip64, isTrue);
+          expect(entry.extra.length, 20 + userExtra.length);
+          expect(entry.extra.sublist(20), userExtra);
+        }
+        expect(
+          await reader.readBytes(reader.entry('a.txt')!),
+          utf8.encode('a'),
+        );
+        expect(
+          await reader.readBytes(reader.entry('b.txt')!),
+          utf8.encode('b'),
+        );
+        expect(
+          await reader.readBytes(reader.entry('l')!),
+          utf8.encode('target'),
+        );
+
+        final largeExtra = Uint8List(65535);
+        largeExtra[0] = 0x34;
+        largeExtra[1] = 0x12;
+        largeExtra[2] = 0xFB; // 65531 little-endian size.
+        largeExtra[3] = 0xFF;
+        final largeSink = _CollectingSink();
+        final largeWriter = ZipWriter(largeSink);
+        await largeWriter.addBytes('large.txt', const <int>[
+          1,
+        ], extra: largeExtra);
+        await largeWriter.close();
+        final largeReader = ZipReader.decodeBytes(largeSink.takeBytes());
+        final largeEntry = largeReader.entry('large.txt')!;
+        expect(largeEntry.extra.length, 65535);
+        expect(largeEntry.extra.sublist(0, 4), [0x34, 0x12, 0xFB, 0xFF]);
+        expect(await largeReader.readBytes(largeEntry), const <int>[1]);
+      },
+    );
+  });
 }
 
 int _crc32(List<int> data) {

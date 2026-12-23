@@ -150,6 +150,16 @@ final class BitReader {
     return value;
   }
 
+  /// Returns the low [count] buffered bits without consuming them.
+  ///
+  /// Requires at least [count] bits to be buffered (call [ensureBits] first).
+  int peekBits(int count) {
+    assert(count >= 0 && count <= 16);
+    assert(_bitCount >= count);
+    if (count == 0) return 0;
+    return _bitBuffer & ((1 << count) - 1);
+  }
+
   /// Discards the bits remaining in the current byte.
   void alignToByte() {
     final drop = _bitCount & 7;
