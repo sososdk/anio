@@ -1,3 +1,10 @@
+## 3.3.0
+
+- Added `ZipRewriter` for streaming archive rewrites: `copyAll` / `copyEntry` copy entries while preserving comments, modification times, extra fields, external attributes, symlink attributes, and compression methods, and `addBytes` / `addSource` / `addDirectory` / `addSymlink` add new entries (duplicate names throw `ArgumentError`).
+- Copied entries are decompressed and recompressed in chunks; old central-directory ZIP64 extra records are stripped and regenerated as needed, and duplicate source names keep the first matching entry.
+- Added `ZipReader` ownership validation helper and reader-closed checks for rewriters.
+- Added `zip_rewriter_test.dart` covering metadata preservation, overrides, ZIP64 stripping, duplicates, encryption/unsupported compression rejection, failure propagation, and close semantics.
+
 ## 3.2.0
 
 - Added dynamic Huffman block encoding to the pure Dart DEFLATE compressor, choosing the smallest of stored, fixed, and dynamic blocks per block.

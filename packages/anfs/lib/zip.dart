@@ -1,10 +1,12 @@
 /// ZIP archive integration for the `anfs` file system package.
 ///
-/// Provides file-backed streaming readers through [openZipReader] and a
-/// read-only virtual file system through [openZip].
+/// Provides file-backed streaming readers through [openZipReader], a read-only
+/// virtual file system through [openZip], and safe archive replacement through
+/// [updateZip].
 library;
 
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:anio/anio.dart';
@@ -15,10 +17,11 @@ import 'package:path/path.dart' as p;
 import 'anfs.dart';
 
 export 'package:anzip/anzip.dart'
-    show ZipEntry, ZipEntrySource, ZipException, ZipReader;
+    show ZipEntry, ZipEntrySource, ZipException, ZipReader, ZipRewriter;
 
 part 'src/zip/zip_random_access.dart';
 part 'src/zip/zip_file_system.dart';
+part 'src/zip/zip_update.dart';
 
 /// Opens and parses a ZIP archive stored in [fileSystem] at [zipPath].
 ///

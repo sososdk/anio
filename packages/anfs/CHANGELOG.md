@@ -1,3 +1,9 @@
+## 0.3.0
+
+- Added `updateZip` in `package:anfs/zip.dart` to rewrite a ZIP archive through a temporary sibling file and replace it with `atomicMove`, cleaning up on failure.
+- Requires `anzip ^3.3.0` for `ZipRewriter`; exported `ZipRewriter` from `package:anfs/zip.dart`.
+- Added cross-platform `zip_update_test.dart` and VM real-file update coverage in `io_zip_test.dart`.
+
 ## 0.2.0
 
 - Added `package:anfs/zip.dart` with file-backed `openZipReader` and read-only `ZipFileSystem` / `openZip`, built on `anzip ^3.0.0`.

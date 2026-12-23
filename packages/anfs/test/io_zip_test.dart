@@ -104,4 +104,39 @@ void main() {
     });
     await expectLater(fs.openZip(invalidPath), throwsA(isA<ZipException>()));
   });
+
+  test('updates ZIP on a real file system and cleans up on failure', () async {
+    final zipPath = tempPath / 'update.zip';
+    final sink = await fs.sink(zipPath);
+    final writer = anzip.ZipWriter(sink);
+    await writer.addBytes('a.txt', utf8.encode('a'));
+    await writer.addBytes('b.txt', utf8.encode('b'));
+    await writer.close();
+
+    await updateZip(fs, zipPath, (rewriter) async {
+      await rewriter.copyAll(where: (entry) => entry.name != 'b.txt');
+      await rewriter.addBytes('c.txt', utf8.encode('c'));
+    }, comment: 'updated on disk');
+
+    final reader = await fs.openZipReader(zipPath);
+    expect(reader.comment, 'updated on disk');
+    expect(reader.entries.map((entry) => entry.name), ['a.txt', 'c.txt']);
+    expect(await reader.readBytes(reader.entry('c.txt')!), utf8.encode('c'));
+    await reader.close();
+
+    final before = await io.File(zipPath.toString()).readAsBytes();
+    await expectLater(
+      updateZip(fs, zipPath, (rewriter) async {
+        await rewriter.addBytes('partial.txt', const <int>[1]);
+        throw StateError('fail');
+      }),
+      throwsA(isA<StateError>()),
+    );
+    expect(await io.File(zipPath.toString()).readAsBytes(), before);
+    final remaining = tempDir
+        .listSync()
+        .map((entity) => entity.uri.pathSegments.last)
+        .toList();
+    expect(remaining, ['update.zip']);
+  });
 }

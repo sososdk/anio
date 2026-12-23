@@ -46,4 +46,19 @@ Future<void> main() async {
   );
   print('ZipFileSystem read: ${text.trim()}');
   await zipFs.close();
+
+  // Rewrite the archive in place (via a temporary sibling file).
+  await updateZip(fs, zipPath, (rewriter) async {
+    await rewriter.copyAll(where: (entry) => entry.name != 'docs/hello.txt');
+    await rewriter.addBytes(
+      'docs/updated.txt',
+      utf8.encode('Updated via updateZip\n'),
+    );
+  }, comment: 'updated');
+  final updated = await fs.openZipReader(zipPath);
+  print('Updated comment: ${updated.comment}');
+  print(
+    'Updated entries: ${updated.entries.map((entry) => entry.name).join(', ')}',
+  );
+  await updated.close();
 }

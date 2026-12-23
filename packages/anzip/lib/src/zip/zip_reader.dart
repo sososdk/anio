@@ -230,6 +230,16 @@ final class ZipReader with CloseGuard {
   /// Whether the archive uses the ZIP64 end-of-central-directory records.
   bool get isZip64 => _isZip64;
 
+  void _checkEntryOwner(ZipEntry entry) {
+    if (!identical(entry._owner, _ownerToken)) {
+      throw ArgumentError.value(
+        entry,
+        'entry',
+        'does not belong to this reader',
+      );
+    }
+  }
+
   /// Returns the first entry named [name], or `null` when absent.
   ZipEntry? entry(String name) => _entryByName[name];
 
@@ -239,13 +249,7 @@ final class ZipReader with CloseGuard {
   /// an unsupported compression method, or has an invalid local header.
   Future<ZipEntrySource> openRead(ZipEntry entry) async {
     checkOpen();
-    if (!identical(entry._owner, _ownerToken)) {
-      throw ArgumentError.value(
-        entry,
-        'entry',
-        'does not belong to this reader',
-      );
-    }
+    _checkEntryOwner(entry);
     if (entry.isEncrypted) {
       throw ZipException(
         'Encrypted entries are not supported',

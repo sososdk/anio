@@ -26,9 +26,10 @@ A cross-platform asynchronous file system for Dart built on
   (UTF-8 lines, strings, integers, hashing, `readAll` / `writeAll`, ...). The
   `read` and `write` scope helpers open, buffer, and close files for you.
 - **ZIP archives** — `package:anfs/zip.dart` provides file-backed streaming
-  `ZipReader` access (`openZipReader`) and a read-only `ZipFileSystem`
-  (`openZip` / `fs.openZip`) backed by `anzip`. Entry contents are streamed and
-  verified; no `dart:io` import is needed.
+  `ZipReader` access (`openZipReader`), a read-only `ZipFileSystem`
+  (`openZip` / `fs.openZip`), and safe archive replacement (`updateZip`)
+  backed by `anzip`. Entry contents are streamed and verified; no `dart:io`
+  import is needed.
 - **All platforms** — the same code runs on the Dart VM, Flutter, the browser
   (IndexedDB or OPFS through fs_shim), and in-memory test file systems. The
   library never imports `dart:io`.
@@ -52,7 +53,7 @@ runtime when a capability is optional.
 
 ```yaml
 dependencies:
-  anfs: ^0.2.0
+  anfs: ^0.3.0
 ```
 
 ## Quick start
@@ -157,6 +158,36 @@ await writer.close(); // writes the central directory and closes the sink.
 For native VM files without `anfs`, `anzip` also provides a VM-only
 `package:anzip/io.dart` entrypoint with `openZipReader` and
 `openZipRandomAccess`.
+
+### Updating an archive
+
+`updateZip` rewrites an existing ZIP archive through a temporary sibling file
+and replaces it with `atomicMove`:
+
+```dart
+await updateZip(fs, zipPath, (rewriter) async {
+  await rewriter.copyAll(where: (entry) => entry.name != 'old.txt');
+  await rewriter.addBytes('new.txt', utf8.encode('new content'));
+  await rewriter.addSymlink('link.txt', 'new.txt');
+}, comment: 'updated');
+```
+
+- `ZipRewriter` streams entries from the source archive and recompresses them;
+  copied entries keep comments, modification times, non-ZIP64 extra fields,
+  external attributes, symlink attributes, and compression methods.
+- `comment` replaces the archive comment; omit it to preserve the original
+  comment, or pass an empty string to clear it.
+- If opening, building, finalizing, or closing the reader fails, the original
+  archive is left untouched, the temporary file is removed best-effort, and
+  the original error is rethrown. Reader and sink handles are closed before
+  `atomicMove`, which is required on Windows.
+- `atomicMove` deletes an existing target before renaming the temporary file;
+  a rename failure after the delete is not transactional, and replacing a file
+  does not preserve its permissions or other host attributes (existing `anfs`
+  behavior). `zipPath` must already name a valid archive. Do not run concurrent
+  updates against the same archive path.
+- On backends without random access (such as OPFS), the existing fallback
+  loads the original archive bytes into memory before rewriting.
 
 ## Reading and writing
 

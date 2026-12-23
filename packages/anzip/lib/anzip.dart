@@ -23,3 +23,4 @@ part 'src/zip/zip_reader.dart';
 part 'src/zip/zip_entry_source.dart';
 part 'src/zip/zip_writer.dart';
 part 'src/zip/zip_encoder.dart';
+part 'src/zip/zip_rewriter.dart';
