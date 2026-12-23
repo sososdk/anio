@@ -260,11 +260,7 @@ final class _WinZipAesDecryptor implements _ZipDecryptor {
     while (index < end) {
       if (_keystreamOffset == 16) {
         _aes.processBlock(_counter, 0, _keystream, 0);
-        for (var i = 0; i < 16; i++) {
-          final value = (_counter[i] + 1) & 0xFF;
-          _counter[i] = value;
-          if (value != 0) break;
-        }
+        incrementAesCtrCounter(_counter);
         _keystreamOffset = 0;
       }
       final available = 16 - _keystreamOffset;

@@ -54,6 +54,7 @@ MultiDiskFixture buildMultiDiskZip({
   Uint8List? sourceArchive,
   required int partCount,
   Set<int> splitDataEntries = const <int>{},
+  Map<int, List<int>> splitDataCutOffsets = const <int, List<int>>{},
   bool zip64 = false,
   bool spanningMarker = false,
   bool diskSentinels = false,
@@ -118,7 +119,39 @@ MultiDiskFixture buildMultiDiskZip({
         ),
       );
       final headerLength = 30 + _u16(record, 26) + _u16(record, 28);
-      if (splitDataEntries.contains(originalIndex)) {
+      final cutOffsets = splitDataCutOffsets[originalIndex];
+      if (cutOffsets != null && cutOffsets.isNotEmpty) {
+        var previous = 0;
+        for (var i = 0; i < cutOffsets.length; i++) {
+          final end = cutOffsets[i];
+          if (end <= previous || end > entry.compressedSize) {
+            throw ArgumentError(
+              'splitDataCutOffsets must be strictly increasing within '
+              'compressed data',
+            );
+          }
+          final start = i == 0 ? 0 : headerLength + previous;
+          localPieces.add(
+            _LocalPiece(
+              Uint8List.fromList(record.sublist(start, headerLength + end)),
+              entryIndex: originalIndex,
+              entryStart: i == 0,
+            ),
+          );
+          previous = end;
+        }
+        if (previous < entry.compressedSize ||
+            record.length > headerLength + previous) {
+          localPieces.add(
+            _LocalPiece(
+              Uint8List.fromList(
+                record.sublist(headerLength + previous, record.length),
+              ),
+              entryIndex: originalIndex,
+            ),
+          );
+        }
+      } else if (splitDataEntries.contains(originalIndex)) {
         if (entry.compressedSize < 2) {
           throw ArgumentError(
             'splitDataEntries needs at least 2 compressed bytes',

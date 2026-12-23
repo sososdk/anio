@@ -16,6 +16,7 @@ import 'src/compress/codec_factory.dart';
 import 'src/compress/compression_engine.dart';
 import 'src/compress/inflate.dart';
 import 'src/crc32.dart';
+import 'src/zip/aes_ctr_counter.dart';
 
 import 'package:pointycastle/api.dart' show KeyParameter;
 import 'package:pointycastle/block/aes.dart' show AESEngine;
