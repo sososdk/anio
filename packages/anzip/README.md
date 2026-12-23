@@ -40,7 +40,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.7.0
+  anzip: ^3.8.0
 ```
 
 ## Quick start
@@ -153,20 +153,69 @@ try {
   part and closes all of them on `close()` or parsing failure. An empty list or
   an empty part is rejected. The reader captures part lengths when opened;
   later file growth or truncation is not supported.
-- Multi-disk archives are supported read-only. `ZipReader.open` and
-  `ZipReader.decodeBytes` continue to reject them. Split-archive writing and
-  `updateZip` in-place updates are not supported.
+- Multi-disk archives are read-only for input (`openParts`); write split
+  archives with `ZipWriter` (`partSize` and `openPartSink`) into separate output
+  sinks/files, and keep `updateZip` limited to single-disk archives.
 - Entry local-header offsets, EOCD central-directory offsets, and ZIP64 locator
   offsets are interpreted relative to their specified disks per the ZIP
   specification, then mapped into the concatenated logical byte stream.
-  Entries may cross part boundaries and central directory records may span
-  parts. A leading `PK\x07\x08` spanning signature on disk 0 is part of that
-  disk's offsets and needs no special handling by the caller.
+- Entries and compressed payloads may cross part boundaries on read; central
+  directory records may span parts. A leading `PK\x07\x08` spanning signature
+  on disk 0 is part of that disk's offsets and needs no special handling by the
+  caller.
 - ZIP64 end records, ZIP64 locators, and central-directory ZIP64 disk-number
   extra fields are supported; EOCD and its locator must be on the same (last)
   disk.
   For multi-disk readers, `ZipEntry.localHeaderOffset` and error `offset` values
   refer to the concatenated logical stream.
+
+#### Writing multi-volume ZIP archives
+
+Pass `partSize` and `openPartSink` to `ZipWriter` to write a split/multi-volume
+archive. The positional `sink` is the sink for disk `0`; `openPartSink` is called
+lazily with 0-based disk numbers (`1`, `2`, ...) for additional parts:
+
+```dart
+final parts = <AsyncSink>[]; // or write each to a file-backed sink
+final disk0 = await createPartSink(0);
+parts.add(disk0);
+final writer = ZipWriter(
+  disk0,
+  partSize: 10 * 1024 * 1024,
+  comment: 'split archive',
+  openPartSink: (diskNumber) async {
+    final sink = await createPartSink(diskNumber);
+    parts.add(sink);
+    return sink;
+  },
+);
+await writer.addBytes('large.bin', bytes);
+await writer.close();
+```
+
+- `partSize` is the maximum bytes per part and must be between
+  `98 + utf8.encode(comment ?? '').length` and `2^53 - 1`. `partSize` and
+  `openPartSink` must be supplied together; passing only one throws
+  `ArgumentError`. `spanningMarker` requires multi-volume mode.
+- Local headers, central directory records, and end records never cross part
+  boundaries (a part with a record larger than `partSize` is rejected with
+  `ZipException`). Compressed data, encryption headers/tags, and data
+  descriptors may cross parts.
+- EOCD (or ZIP64 EOCD + locator + EOCD) and its locator are written contiguously
+  at the end of the last part. ZIP64 end records are used when forced with
+  `zip64: true` or when disk/count/offset/size fields need them; disk numbers and
+  local-header offsets in central records are per-disk relative values.
+- `openPartSink` receives 0-based disk numbers (`1` for the second part). `anzip`
+  is file-name agnostic: callers map disks to `.z01`, `.z02`, ..., `.zip` files
+  (or `archive.zip.001`... names expected by their tools), and read the result
+  with `ZipReader.openParts`. Do not feed a spanning marker or concatenated parts
+  directly to `ZipStreamReader`.
+- `closeSink: true` (default) flushes/closes each part sink on rotation and
+  `close()`; with `closeSink: false`, writer flushes but never closes part sinks.
+  Each opened sink is closed at most once. Failure closes/flushes remaining
+  sinks best-effort and rethrows the original error.
+- Pass `spanningMarker: true` to write a four-byte `0x08074B50` signature at the
+  start of disk `0`; the marker is included in part size and disk offsets.
 
 ### Sequential non-seekable streams
 
@@ -415,6 +464,32 @@ default, and receive Unix attributes `0120777 << 16` unless
 as-is; a custom value that does not encode a symlink/directory mode changes
 how readers classify the entry.
 
+### Safe entry path validation
+
+Reading never rewrites or rejects unsafe entry names beyond structural and
+encoding validation. Before writing entries to disk, validate them explicitly:
+
+```dart
+for (final entry in reader.entries) {
+  final safePath = normalizeZipEntryPath(entry.name);
+  print('${entry.name} -> $safePath');
+}
+// Or validate all entries plus cross-entry conflicts at once:
+final safeMap = reader.safeEntryPaths();
+```
+
+- `normalizeZipEntryPath(name)` throws `ZipException` for NUL bytes, leading
+  `/` or `\` (absolute/UNC), Windows drive prefixes (`^[A-Za-z]:`), any `..`
+  segment (including `a/../b`), or empty results such as `.`/`./`. It converts
+  `\` to `/`, collapses `.` and repeated separators, and keeps a trailing `/`.
+- `ZipReader.safeEntryPaths()` returns an unmodifiable `Map<ZipEntry, String>`
+  and additionally rejects duplicate non-directory normalized paths,
+  file/directory collisions, and file/symlink ancestor conflicts (for example
+  file `a` with entry `a/b`). Duplicate directory entries are allowed. It treats
+  symlinks as non-directory entries and does not validate symlink target strings
+  or Windows reserved device names (`CON`, `NUL`, etc.), nor is it a replacement
+  for joining paths under a trusted extraction root.
+
 ## Compression and platform notes
 
 - On the VM, known-size `ZipReader` entries and writers use `dart:io`'s
@@ -456,10 +531,12 @@ how readers classify the entry.
 
 ## Notes and limitations
 
-- This release does not support multi-disk writing or in-place archive
-  modification. `ZipReader.openParts` supports read-only multi-disk input.
-  `ZipStreamReader` supports sequential, non-seekable local-header parsing
-  (including decryption) but does not parse central directories.
+- This release supports multi-volume writing via `ZipWriter` (`partSize` and
+  `openPartSink`), and does not support multi-disk in-place updates
+  (`updateZip` remains single-disk). `ZipReader.openParts` supports read-only
+  multi-disk input. `ZipStreamReader` supports sequential, non-seekable
+  local-header parsing (including decryption) but does not parse central
+  directories or split multi-part inputs.
   `ZipRewriter` rewrites an archive into a new sink instead of modifying bytes
   in place; encrypted entries require `sourcePassword`, and unsupported
   compression methods cannot be rewritten.
@@ -477,9 +554,14 @@ how readers classify the entry.
   `ZipReader.open`/`decodeBytes` and are accepted only by
   `ZipReader.openParts` with valid disk fields.
 - Entry names, comments, and extra fields are preserved as stored. `anzip`
-  does not sanitize paths (`..`, absolute paths, drive letters) or extract
-  files; callers that extract archives must validate entry names against
-  path traversal.
+  does not rewrite entry names or extract files. For explicit path safety
+  checks before extracting, use `normalizeZipEntryPath(name)` and
+  `ZipReader.safeEntryPaths()`: they reject NUL, absolute/UNC/drive paths, and
+  any `..` segment, and `safeEntryPaths()` additionally rejects duplicate
+  non-directory paths, file/directory collisions, and non-directory ancestor
+  paths. Both throw `ZipException` and leave `entries` unchanged. Callers that
+  extract files must also resolve destinations against a trusted root and
+  handle symlinks/reserved names for their target OS.
 - Entry names and comments that are entirely ASCII are encoded without the
   UTF-8 flag; if either contains non-ASCII characters, both are encoded as
   UTF-8 with bit 11 set. CP437 is used only when reading names/comments

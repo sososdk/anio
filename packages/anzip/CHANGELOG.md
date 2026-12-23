@@ -1,3 +1,8 @@
+## 3.8.0
+
+- Added multi-volume/split ZIP writing to `ZipWriter` via `partSize`, `openPartSink`, and optional `spanningMarker`, supporting all entry types, descriptors, ZIP64 end records, and per-entry encryption. Local headers, central directory records, and end records stay within one part while data payloads may cross parts; `closeSink` controls part sink closing.
+- Added `normalizeZipEntryPath(String)` for validating and normalizing safe relative entry paths (rejecting NUL, absolute/UNC/drive paths, any `..` segment, and empty results) and `ZipReader.safeEntryPaths()` for detecting duplicate non-directory, file/directory, and non-directory ancestor conflicts.
+
 ## 3.7.0
 
 - Added per-entry encryption writing for ZipCrypto and WinZip AES (AE-2, AES-128/192/256) through `ZipEncryption`, `ZipEncryptionOptions`, `ZipWriter` (`addBytes`/`addSource`/`addSymlink`), and `ZipEntryData`/`ZipEncoder`. Directories remain unencrypted.

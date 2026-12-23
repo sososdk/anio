@@ -226,6 +226,81 @@ Uint8List _encodeArchiveComment(String? comment) {
   return bytes;
 }
 
+/// Validates and normalizes an entry name into a safe relative ZIP path.
+///
+/// Both `/` and `\` are treated as separators and normalized to `/`. Empty
+/// segments and `.` segments are collapsed, and a trailing separator on a
+/// directory-style name is preserved as `/`.
+///
+/// Throws [ZipException] (with `entryName` set to [name]) if [name] is empty or
+/// contains NUL, starts with `/` or `\` (absolute/UNC), has a Windows drive
+/// prefix (an ASCII letter followed by `:`) at the start or after `./`
+/// normalization, contains any `..` segment (even if normalization would stay
+/// inside the root), or is empty after normalization (such as `.` or `./`).
+/// This function validates paths only; it does not check Windows reserved
+/// device names or symlink target strings.
+String normalizeZipEntryPath(String name) {
+  if (name.isEmpty) {
+    throw ZipException('ZIP entry path is empty', entryName: name);
+  }
+  if (name.contains('\x00')) {
+    throw ZipException('ZIP entry path contains a NUL byte', entryName: name);
+  }
+  final first = name.codeUnitAt(0);
+  if (first == 0x2F || first == 0x5C) {
+    throw ZipException('ZIP entry path must be relative', entryName: name);
+  }
+  if (name.length >= 2 &&
+      _isAsciiLetter(name.codeUnitAt(0)) &&
+      name.codeUnitAt(1) == 0x3A) {
+    throw ZipException(
+      'ZIP entry path must not start with a drive prefix',
+      entryName: name,
+    );
+  }
+
+  final hasTrailingSeparator = name.endsWith('/') || name.endsWith('\\');
+  final segments = <String>[];
+  var start = 0;
+  for (var i = 0; i <= name.length; i++) {
+    final isEnd = i == name.length;
+    final isSeparator =
+        !isEnd && (name.codeUnitAt(i) == 0x2F || name.codeUnitAt(i) == 0x5C);
+    if (!isEnd && !isSeparator) continue;
+    final segment = name.substring(start, i);
+    if (segment == '..') {
+      throw ZipException(
+        'ZIP entry path must not contain ".." segments',
+        entryName: name,
+      );
+    }
+    if (segment.isNotEmpty && segment != '.') {
+      segments.add(segment);
+    }
+    start = i + 1;
+  }
+  if (segments.isEmpty) {
+    throw ZipException(
+      'ZIP entry path is empty after normalization',
+      entryName: name,
+    );
+  }
+  final firstSegment = segments.first;
+  if (firstSegment.length >= 2 &&
+      _isAsciiLetter(firstSegment.codeUnitAt(0)) &&
+      firstSegment.codeUnitAt(1) == 0x3A) {
+    throw ZipException(
+      'ZIP entry path must not start with a drive prefix',
+      entryName: name,
+    );
+  }
+  return '${segments.join('/')}${hasTrailingSeparator ? '/' : ''}';
+}
+
+bool _isAsciiLetter(int codeUnit) =>
+    (codeUnit >= 0x41 && codeUnit <= 0x5A) ||
+    (codeUnit >= 0x61 && codeUnit <= 0x7A);
+
 int _encodeDosDateTime(DateTime time) {
   final year = time.year;
   if (year < 1980 || year > 2107) {

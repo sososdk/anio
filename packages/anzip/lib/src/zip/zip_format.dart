@@ -85,16 +85,19 @@ Uint8List _buildZip64Extra({
   int? uncompressedSize,
   int? compressedSize,
   int? localHeaderOffset,
+  int? diskNumber,
 }) {
   if (uncompressedSize == null &&
       compressedSize == null &&
-      localHeaderOffset == null) {
+      localHeaderOffset == null &&
+      diskNumber == null) {
     return Uint8List(0);
   }
   final data = BytesBuilder(copy: false);
   if (uncompressedSize != null) _writeUint64(data, uncompressedSize);
   if (compressedSize != null) _writeUint64(data, compressedSize);
   if (localHeaderOffset != null) _writeUint64(data, localHeaderOffset);
+  if (diskNumber != null) _writeUint32(data, diskNumber);
   final payload = data.takeBytes();
   final result = BytesBuilder(copy: false);
   _writeUint16(result, _zip64ExtraId);
@@ -134,6 +137,7 @@ final class _WrittenEntry {
     required this.externalAttributes,
     required this.internalAttributes,
     required this.zip64Sizes,
+    this.diskNumber = 0,
   });
 
   final Uint8List nameBytes;
@@ -151,6 +155,7 @@ final class _WrittenEntry {
   final int externalAttributes;
   final int internalAttributes;
   final bool zip64Sizes;
+  final int diskNumber;
 }
 
 Uint8List _encodeLocalHeader({
@@ -189,10 +194,12 @@ Uint8List _encodeLocalHeader({
 
 Uint8List _encodeCentralHeader(_WrittenEntry entry) {
   final zip64Offset = entry.localHeaderOffset >= _maxUint32;
+  final diskSentinel = entry.diskNumber >= _maxUint16;
   final zip64Extra = _buildZip64Extra(
     uncompressedSize: entry.zip64Sizes ? entry.uncompressedSize : null,
     compressedSize: entry.zip64Sizes ? entry.compressedSize : null,
     localHeaderOffset: zip64Offset ? entry.localHeaderOffset : null,
+    diskNumber: diskSentinel ? entry.diskNumber : null,
   );
   final extra = _concatBytes(<Uint8List>[zip64Extra, entry.userExtra]);
   if (extra.length > _maxUint16) {
@@ -214,7 +221,8 @@ Uint8List _encodeCentralHeader(_WrittenEntry entry) {
   _writeUint32(out, _signatureCentralHeader);
   _writeUint16(out, entry.versionMadeBy);
   final centralVersionNeeded =
-      (zip64Offset || entry.zip64Sizes) && entry.versionNeeded < _versionZip64
+      (zip64Offset || entry.zip64Sizes || diskSentinel) &&
+          entry.versionNeeded < _versionZip64
       ? _versionZip64
       : entry.versionNeeded;
   _writeUint16(out, centralVersionNeeded);
@@ -228,7 +236,7 @@ Uint8List _encodeCentralHeader(_WrittenEntry entry) {
   _writeUint16(out, entry.nameBytes.length);
   _writeUint16(out, extra.length);
   _writeUint16(out, entry.commentBytes.length);
-  _writeUint16(out, 0); // Disk number start.
+  _writeUint16(out, diskSentinel ? _maxUint16 : entry.diskNumber);
   _writeUint16(out, entry.internalAttributes);
   _writeUint32(out, entry.externalAttributes);
   _writeUint32(out, localOffset);
@@ -263,31 +271,45 @@ Uint8List _encodeEndRecords({
   required int centralDirectorySize,
   required bool zip64,
   required Uint8List commentBytes,
+  int diskNumber = 0,
+  int centralDirectoryDisk = 0,
+  int? entriesOnDisk,
+  int? diskWithZip64,
+  int? zip64OffsetInDisk,
+  int? totalDisks,
 }) {
   if (commentBytes.length > _maxUint16) {
     throw ZipException('Archive comment exceeds 65535 bytes');
   }
   final out = BytesBuilder(copy: false);
+  final eocdDisk = diskNumber > _maxUint16 ? _maxUint16 : diskNumber;
+  final eocdCdDisk = centralDirectoryDisk > _maxUint16
+      ? _maxUint16
+      : centralDirectoryDisk;
+  final entriesOnCurrentDisk = entriesOnDisk ?? entryCount;
   if (zip64) {
     _writeUint32(out, _signatureZip64EndOfCentralDirectory);
     _writeUint64(out, 44);
     _writeUint16(out, _versionZip64);
     _writeUint16(out, _versionZip64);
-    _writeUint32(out, 0);
-    _writeUint32(out, 0);
-    _writeUint64(out, entryCount);
+    _writeUint32(out, diskNumber);
+    _writeUint32(out, centralDirectoryDisk);
+    _writeUint64(out, entriesOnCurrentDisk);
     _writeUint64(out, entryCount);
     _writeUint64(out, centralDirectorySize);
     _writeUint64(out, centralDirectoryOffset);
 
     _writeUint32(out, _signatureZip64Locator);
-    _writeUint32(out, 0);
-    _writeUint64(out, centralDirectoryOffset + centralDirectorySize);
-    _writeUint32(out, 1);
+    _writeUint32(out, diskWithZip64 ?? diskNumber);
+    _writeUint64(
+      out,
+      zip64OffsetInDisk ?? (centralDirectoryOffset + centralDirectorySize),
+    );
+    _writeUint32(out, totalDisks ?? 1);
 
     _writeUint32(out, _signatureEndOfCentralDirectory);
-    _writeUint16(out, 0);
-    _writeUint16(out, 0);
+    _writeUint16(out, eocdDisk);
+    _writeUint16(out, eocdCdDisk);
     _writeUint16(out, _maxUint16);
     _writeUint16(out, _maxUint16);
     _writeUint32(out, _maxUint32);
@@ -303,10 +325,15 @@ Uint8List _encodeEndRecords({
       centralDirectorySize >= _maxUint32) {
     throw ZipException('Central directory requires ZIP64');
   }
+  if (diskNumber >= _maxUint16 ||
+      centralDirectoryDisk >= _maxUint16 ||
+      entriesOnCurrentDisk >= _maxUint16) {
+    throw ZipException('Multi-disk directory fields require ZIP64');
+  }
   _writeUint32(out, _signatureEndOfCentralDirectory);
-  _writeUint16(out, 0);
-  _writeUint16(out, 0);
-  _writeUint16(out, entryCount);
+  _writeUint16(out, diskNumber);
+  _writeUint16(out, centralDirectoryDisk);
+  _writeUint16(out, entriesOnCurrentDisk);
   _writeUint16(out, entryCount);
   _writeUint32(out, centralDirectorySize);
   _writeUint32(out, centralDirectoryOffset);

@@ -404,6 +404,96 @@ final class ZipReader with CloseGuard {
   /// Returns the first entry named [name], or `null` when absent.
   ZipEntry? entry(String name) => _entryByName[name];
 
+  /// Validates and returns each entry mapped to its safe, normalized path.
+  ///
+  /// Each path is normalized with [normalizeZipEntryPath]. In addition, paths
+  /// are checked for cross-entry conflicts:
+  ///
+  /// - duplicate non-directory paths are rejected;
+  /// - a file/symlink and directory sharing the same base path are rejected;
+  /// - a file or symlink that is an ancestor directory of another entry's path
+  ///   is rejected (for example a file `a` with another entry `a/b.txt`).
+  ///
+  /// Entries with `isDirectory == true` and `isSymlink == false` are treated as
+  /// directories (multiple directory entries for the same directory are
+  /// allowed and each entry key remains in the returned map). Symbolic links
+  /// are treated as non-directory entries. Path comparisons are case-sensitive
+  /// and are not Unicode-normalized; Windows reserved device names and symlink
+  /// target strings are not checked. This method only reads parsed metadata and
+  /// does not modify `name`, `entries`, or reading behavior.
+  ///
+  /// Throws [ZipException] on unsafe names or conflicts.
+  Map<ZipEntry, String> safeEntryPaths() {
+    final result = <ZipEntry, String>{};
+    final dirByBase = <String, ZipEntry>{};
+    final nonDirByBase = <String, ZipEntry>{};
+    final descendantByAncestor = <String, ZipEntry>{};
+
+    List<String> ancestorBases(String base) {
+      final segments = base.split('/');
+      final out = <String>[];
+      for (var i = 1; i < segments.length; i++) {
+        out.add(segments.sublist(0, i).join('/'));
+      }
+      return out;
+    }
+
+    ZipException conflict(ZipEntry offending, ZipEntry other, String reason) =>
+        ZipException(
+          'ZIP entry path conflict: "${offending.name}" conflicts with '
+          '"${other.name}" ($reason)',
+          entryName: offending.name,
+        );
+
+    for (final entry in _entries) {
+      final normalized = normalizeZipEntryPath(entry.name);
+      final isDir = entry.isDirectory && !entry.isSymlink;
+      final base = normalized.endsWith('/')
+          ? normalized.substring(0, normalized.length - 1)
+          : normalized;
+      final ancestors = ancestorBases(base);
+      final existingDir = dirByBase[base];
+      final existingNonDir = nonDirByBase[base];
+
+      if (isDir) {
+        if (existingNonDir != null) {
+          throw conflict(entry, existingNonDir, 'file/directory collision');
+        }
+        for (final ancestor in ancestors) {
+          final badAncestor = nonDirByBase[ancestor];
+          if (badAncestor != null) {
+            throw conflict(entry, badAncestor, 'non-directory ancestor');
+          }
+        }
+        dirByBase.putIfAbsent(base, () => entry);
+      } else {
+        if (existingNonDir != null) {
+          throw conflict(entry, existingNonDir, 'duplicate non-directory path');
+        }
+        if (existingDir != null) {
+          throw conflict(entry, existingDir, 'file/directory collision');
+        }
+        final descendant = descendantByAncestor[base];
+        if (descendant != null) {
+          throw conflict(entry, descendant, 'non-directory ancestor');
+        }
+        for (final ancestor in ancestors) {
+          final badAncestor = nonDirByBase[ancestor];
+          if (badAncestor != null) {
+            throw conflict(entry, badAncestor, 'non-directory ancestor');
+          }
+        }
+        nonDirByBase[base] = entry;
+      }
+
+      for (final ancestor in ancestors) {
+        descendantByAncestor.putIfAbsent(ancestor, () => entry);
+      }
+      result[entry] = normalized;
+    }
+    return Map<ZipEntry, String>.unmodifiable(result);
+  }
+
   /// Opens a streaming decompression source for [entry].
   ///
   /// For ZipCrypto or WinZip AES entries, pass the password in [password]

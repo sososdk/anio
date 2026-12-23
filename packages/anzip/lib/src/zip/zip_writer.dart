@@ -14,28 +14,71 @@ final class ZipWriter with CloseGuard {
   /// 32-bit sentinel. Streamed entries with unknown size require [zip64] to
   /// exceed 4 GiB.
   ///
-  /// [closeSink] controls whether [close] closes [sink]; when false, [close]
-  /// only flushes it. [compressionLevel] is the default level for Deflate
-  /// entries. [comment] is the archive comment.
+  /// [closeSink] controls whether [close] closes the sink(s); when false,
+  /// [close] only flushes them. [compressionLevel] is the default level for
+  /// Deflate entries. [comment] is the archive comment.
+  ///
+  /// When [partSize] is provided, multi-volume/split output is enabled:
+  /// [sink] is the sink for disk `0` and [openPartSink] is called lazily with
+  /// the 0-based disk number for each additional part. [partSize] is the maximum
+  /// byte size of each part and must be large enough to hold the end records.
+  /// Local headers, central directory records, and end records never cross part
+  /// boundaries; entry data and descriptors may cross parts. [spanningMarker]
+  /// writes a four-byte spanning signature at the start of disk `0`.
   ZipWriter(
     AsyncSink sink, {
     bool zip64 = false,
     bool closeSink = true,
     int compressionLevel = 6,
     String? comment,
+    int? partSize,
+    FutureOr<AsyncSink> Function(int diskNumber)? openPartSink,
+    bool spanningMarker = false,
   }) : _sink = sink,
        // ignore: prefer_initializing_formals
        _zip64 = zip64,
        // ignore: prefer_initializing_formals
        _closeSink = closeSink,
        _defaultCompressionLevel = _validateLevel(compressionLevel),
-       _commentBytes = _encodeArchiveComment(comment);
+       _commentBytes = _encodeArchiveComment(comment),
+       // ignore: prefer_initializing_formals
+       _partSize = partSize,
+       // ignore: prefer_initializing_formals
+       _openPartSink = openPartSink,
+       // ignore: prefer_initializing_formals
+       _spanningMarker = spanningMarker {
+    _volumes.add(_WriterVolume(sink));
+    if ((partSize == null) != (openPartSink == null)) {
+      throw ArgumentError(
+        'partSize and openPartSink must be provided together',
+      );
+    }
+    if (partSize != null) {
+      final minimumPartSize = 98 + _commentBytes.length;
+      if (partSize < minimumPartSize || partSize > _maxSafeInteger) {
+        throw ArgumentError.value(
+          partSize,
+          'partSize',
+          'must be between $minimumPartSize and $_maxSafeInteger',
+        );
+      }
+    }
+    if (spanningMarker && partSize == null) {
+      throw ArgumentError('spanningMarker requires multi-part output');
+    }
+  }
 
-  final AsyncSink _sink;
+  AsyncSink _sink;
+  final List<_WriterVolume> _volumes = <_WriterVolume>[];
   final bool _zip64;
   final bool _closeSink;
   final int _defaultCompressionLevel;
   final Uint8List _commentBytes;
+  final int? _partSize;
+  final FutureOr<AsyncSink> Function(int diskNumber)? _openPartSink;
+  final bool _spanningMarker;
+  bool _spanningMarkerWritten = false;
+  int _diskNumber = 0;
   final OperationQueue _queue = OperationQueue();
   final List<_WrittenEntry> _entries = <_WrittenEntry>[];
   final Set<String> _names = <String>{};
@@ -310,12 +353,6 @@ final class ZipWriter with CloseGuard {
           )
         : Uint8List(0);
     final extra = _concatBytes(<Uint8List>[zip64Extra, entryExtra]);
-    final localHeaderOffset = _offset;
-    _checkCentralExtraLength(
-      entryExtra,
-      zip64Sizes: zip64Sizes,
-      localHeaderOffset: localHeaderOffset,
-    );
     final header = _encodeLocalHeader(
       versionNeeded: versionNeeded,
       flags: flags,
@@ -327,9 +364,17 @@ final class ZipWriter with CloseGuard {
       nameBytes: encoded.nameBytes,
       extra: extra,
     );
+    final preview = _previewRecordPosition(header.length);
+    _checkCentralExtraLength(
+      entryExtra,
+      zip64Sizes: zip64Sizes,
+      localHeaderOffset: preview.offsetInDisk,
+      diskNumber: preview.diskNumber,
+    );
     _reserveName(name);
+    late final ({int diskNumber, int offsetInDisk}) headerPosition;
     try {
-      await _writeBytes(header);
+      headerPosition = await _writeRecord(header, entryName: name);
       await _writeBytes(body);
     } catch (error, stackTrace) {
       _recordFailure(error, stackTrace);
@@ -346,12 +391,13 @@ final class ZipWriter with CloseGuard {
         crc32: crcField,
         compressedSize: body.length,
         uncompressedSize: data.length,
-        localHeaderOffset: localHeaderOffset,
+        localHeaderOffset: headerPosition.offsetInDisk,
         versionMadeBy: _versionMadeByUnix,
         versionNeeded: versionNeeded,
         externalAttributes: externalAttributes,
         internalAttributes: 0,
         zip64Sizes: zip64Sizes,
+        diskNumber: headerPosition.diskNumber,
       ),
     );
   }
@@ -388,12 +434,6 @@ final class ZipWriter with CloseGuard {
         ? _buildZip64Extra(uncompressedSize: 0, compressedSize: 0)
         : Uint8List(0);
     final extra = _concatBytes(<Uint8List>[zip64Extra, userExtra]);
-    final localHeaderOffset = _offset;
-    _checkCentralExtraLength(
-      userExtra,
-      zip64Sizes: zip64Sizes,
-      localHeaderOffset: localHeaderOffset,
-    );
     final header = _encodeLocalHeader(
       versionNeeded: versionNeeded,
       flags: flags,
@@ -405,6 +445,13 @@ final class ZipWriter with CloseGuard {
       nameBytes: encoded.nameBytes,
       extra: extra,
     );
+    final preview = _previewRecordPosition(header.length);
+    _checkCentralExtraLength(
+      userExtra,
+      zip64Sizes: zip64Sizes,
+      localHeaderOffset: preview.offsetInDisk,
+      diskNumber: preview.diskNumber,
+    );
     _reserveName(name);
     DeflateEngine? engine;
     if (compression == ZipCompression.deflate) {
@@ -414,8 +461,9 @@ final class ZipWriter with CloseGuard {
     final buffer = Buffer();
     var compressedSize = 0;
     var uncompressedSize = 0;
+    late final ({int diskNumber, int offsetInDisk}) headerPosition;
     try {
-      await _writeBytes(header);
+      headerPosition = await _writeRecord(header, entryName: name);
       while (true) {
         final count = await source.read(buffer, 65536);
         if (count == -1) break;
@@ -488,12 +536,13 @@ final class ZipWriter with CloseGuard {
           crc32: crc.value,
           compressedSize: compressedSize,
           uncompressedSize: uncompressedSize,
-          localHeaderOffset: localHeaderOffset,
+          localHeaderOffset: headerPosition.offsetInDisk,
           versionMadeBy: _versionMadeByUnix,
           versionNeeded: versionNeeded,
           externalAttributes: externalAttributes,
           internalAttributes: 0,
           zip64Sizes: zip64Sizes,
+          diskNumber: headerPosition.diskNumber,
         ),
       );
     } catch (error, stackTrace) {
@@ -536,12 +585,6 @@ final class ZipWriter with CloseGuard {
         ? _buildZip64Extra(uncompressedSize: 0, compressedSize: 0)
         : Uint8List(0);
     final extra = _concatBytes(<Uint8List>[zip64Extra, entryExtra]);
-    final localHeaderOffset = _offset;
-    _checkCentralExtraLength(
-      entryExtra,
-      zip64Sizes: zip64Sizes,
-      localHeaderOffset: localHeaderOffset,
-    );
     final header = _encodeLocalHeader(
       versionNeeded: versionNeeded,
       flags: flags,
@@ -552,6 +595,13 @@ final class ZipWriter with CloseGuard {
       uncompressedSize: zip64Sizes ? _maxUint32 : 0,
       nameBytes: encoded.nameBytes,
       extra: extra,
+    );
+    final preview = _previewRecordPosition(header.length);
+    _checkCentralExtraLength(
+      entryExtra,
+      zip64Sizes: zip64Sizes,
+      localHeaderOffset: preview.offsetInDisk,
+      diskNumber: preview.diskNumber,
     );
     _reserveName(name);
     final encryptor = _createZipEncryptor(
@@ -567,8 +617,9 @@ final class ZipWriter with CloseGuard {
     final buffer = Buffer();
     var compressedSize = encryptor.headerLength;
     var uncompressedSize = 0;
+    late final ({int diskNumber, int offsetInDisk}) headerPosition;
     try {
-      await _writeBytes(header);
+      headerPosition = await _writeRecord(header, entryName: name);
       await _writeBytes(encryptor.header);
       while (true) {
         final count = await source.read(buffer, 65536);
@@ -654,12 +705,13 @@ final class ZipWriter with CloseGuard {
           crc32: crcField,
           compressedSize: compressedSize,
           uncompressedSize: uncompressedSize,
-          localHeaderOffset: localHeaderOffset,
+          localHeaderOffset: headerPosition.offsetInDisk,
           versionMadeBy: _versionMadeByUnix,
           versionNeeded: versionNeeded,
           externalAttributes: externalAttributes,
           internalAttributes: 0,
           zip64Sizes: zip64Sizes,
+          diskNumber: headerPosition.diskNumber,
         ),
       );
     } catch (error, stackTrace) {
@@ -685,12 +737,6 @@ final class ZipWriter with CloseGuard {
         ? _buildZip64Extra(uncompressedSize: 0, compressedSize: 0)
         : Uint8List(0);
     final extra = _concatBytes(<Uint8List>[zip64Extra, userExtra]);
-    final localHeaderOffset = _offset;
-    _checkCentralExtraLength(
-      userExtra,
-      zip64Sizes: zip64Sizes,
-      localHeaderOffset: localHeaderOffset,
-    );
     final header = _encodeLocalHeader(
       versionNeeded: versionNeeded,
       flags: encoded.flags,
@@ -702,9 +748,17 @@ final class ZipWriter with CloseGuard {
       nameBytes: encoded.nameBytes,
       extra: extra,
     );
+    final preview = _previewRecordPosition(header.length);
+    _checkCentralExtraLength(
+      userExtra,
+      zip64Sizes: zip64Sizes,
+      localHeaderOffset: preview.offsetInDisk,
+      diskNumber: preview.diskNumber,
+    );
     _reserveName(name);
+    late final ({int diskNumber, int offsetInDisk}) headerPosition;
     try {
-      await _writeBytes(header);
+      headerPosition = await _writeRecord(header, entryName: name);
     } catch (error, stackTrace) {
       _recordFailure(error, stackTrace);
       rethrow;
@@ -720,21 +774,216 @@ final class ZipWriter with CloseGuard {
         crc32: 0,
         compressedSize: 0,
         uncompressedSize: 0,
-        localHeaderOffset: localHeaderOffset,
+        localHeaderOffset: headerPosition.offsetInDisk,
         versionMadeBy: _versionMadeByUnix,
         versionNeeded: versionNeeded,
         externalAttributes: externalAttributes,
         internalAttributes: 0,
         zip64Sizes: zip64Sizes,
+        diskNumber: headerPosition.diskNumber,
       ),
     );
   }
 
-  Future<void> _writeBytes(Uint8List bytes) async {
+  ({int diskNumber, int offsetInDisk}) _previewRecordPosition(int length) {
+    if (_partSize == null) {
+      return (diskNumber: 0, offsetInDisk: _offset);
+    }
+    if (length > _partSize) {
+      throw ZipException('Record exceeds partSize');
+    }
+    final used = _offset + (_spanningMarker && !_spanningMarkerWritten ? 4 : 0);
+    var disk = _diskNumber;
+    var offset = used;
+    if (used + length > _partSize) {
+      disk += 1;
+      offset = 0;
+    }
+    return (diskNumber: disk, offsetInDisk: offset);
+  }
+
+  Future<void> _ensureSpanningMarker() async {
+    if (!_spanningMarker || _spanningMarkerWritten) return;
+    _spanningMarkerWritten = true;
+    await _writeRaw(Uint8List.fromList(const <int>[0x50, 0x4B, 0x07, 0x08]));
+  }
+
+  Future<void> _writeRaw(Uint8List bytes) async {
     if (bytes.isEmpty) return;
     final buffer = Buffer()..writeBytes(bytes);
     await _sink.write(buffer, bytes.length);
     _offset += bytes.length;
+  }
+
+  Future<({int diskNumber, int offsetInDisk})> _writeRecord(
+    Uint8List bytes, {
+    String? entryName,
+  }) async {
+    if (_partSize == null) {
+      final offset = _offset;
+      await _writeRaw(bytes);
+      return (diskNumber: 0, offsetInDisk: offset);
+    }
+    await _ensureSpanningMarker();
+    if (bytes.length > _partSize) {
+      throw ZipException(
+        'Record of ${bytes.length} bytes exceeds partSize $_partSize',
+        entryName: entryName,
+      );
+    }
+    if (_offset + bytes.length > _partSize) {
+      await _rotatePart();
+    }
+    final position = (diskNumber: _diskNumber, offsetInDisk: _offset);
+    await _writeRaw(bytes);
+    return position;
+  }
+
+  Future<void> _writeBytes(Uint8List bytes) async {
+    if (bytes.isEmpty) return;
+    if (_partSize == null) {
+      await _writeRaw(bytes);
+      return;
+    }
+    await _ensureSpanningMarker();
+    var start = 0;
+    while (start < bytes.length) {
+      if (_offset >= _partSize) {
+        await _rotatePart();
+      }
+      final space = _partSize - _offset;
+      final remaining = bytes.length - start;
+      final count = remaining < space ? remaining : space;
+      await _writeRaw(Uint8List.sublistView(bytes, start, start + count));
+      start += count;
+    }
+  }
+
+  Future<void> _rotatePart() async {
+    final current = _volumes.last;
+    if (!current.flushAttempted) {
+      current.flushAttempted = true;
+      await current.sink.flush();
+    }
+    if (_closeSink && !current.closeAttempted) {
+      current.closeAttempted = true;
+      await current.sink.close();
+    }
+    final nextDisk = _diskNumber + 1;
+    final nextSink = await _openPartSink!(nextDisk);
+    _volumes.add(_WriterVolume(nextSink));
+    _sink = nextSink;
+    _diskNumber = nextDisk;
+    _offset = 0;
+  }
+
+  Future<void> _closeVolumes({bool ignoreErrors = false}) async {
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    for (final volume in _volumes) {
+      try {
+        if (_closeSink) {
+          if (!volume.closeAttempted) {
+            volume.closeAttempted = true;
+            await volume.sink.close();
+          }
+        } else if (!volume.flushAttempted) {
+          volume.flushAttempted = true;
+          await volume.sink.flush();
+        }
+      } catch (error, stackTrace) {
+        firstError ??= error;
+        firstStackTrace ??= stackTrace;
+      }
+    }
+    if (!ignoreErrors && firstError != null) {
+      Error.throwWithStackTrace(
+        firstError,
+        firstStackTrace ?? StackTrace.current,
+      );
+    }
+  }
+
+  Future<void> _finishMultiPartClose() async {
+    final failure = _failure;
+    if (failure != null) {
+      await _closeVolumes(ignoreErrors: true);
+      Error.throwWithStackTrace(failure, _failureStack ?? StackTrace.current);
+    }
+    try {
+      await _ensureSpanningMarker();
+      final centralCountPerDisk = <int, int>{};
+      var centralSize = 0;
+      var cdDisk = _diskNumber;
+      var cdOffset = _offset;
+      var hasCentral = false;
+      for (final entry in _entries) {
+        final record = _encodeCentralHeader(entry);
+        final position = await _writeRecord(record);
+        if (!hasCentral) {
+          hasCentral = true;
+          cdDisk = position.diskNumber;
+          cdOffset = position.offsetInDisk;
+        }
+        centralSize += record.length;
+        centralCountPerDisk[position.diskNumber] =
+            (centralCountPerDisk[position.diskNumber] ?? 0) + 1;
+      }
+
+      bool needsZip64(int lastDisk) {
+        return _zip64 ||
+            _entries.length >= _maxUint16 ||
+            cdOffset >= _maxUint32 ||
+            centralSize >= _maxUint32 ||
+            cdOffset + centralSize >= _maxUint32 ||
+            lastDisk >= _maxUint16 ||
+            cdDisk >= _maxUint16 ||
+            _entries.any(
+              (entry) =>
+                  entry.zip64Sizes ||
+                  entry.localHeaderOffset >= _maxUint32 ||
+                  entry.diskNumber >= _maxUint16,
+            );
+      }
+
+      while (true) {
+        if (!hasCentral) {
+          cdDisk = _diskNumber;
+          cdOffset = _offset;
+        }
+        final candidateZip64 = needsZip64(_diskNumber);
+        final endLength = (candidateZip64 ? 98 : 22) + _commentBytes.length;
+        if (_offset + endLength <= _partSize!) break;
+        await _rotatePart();
+      }
+
+      final lastDisk = _diskNumber;
+      final archiveZip64 = needsZip64(lastDisk);
+      final entriesOnDisk = centralCountPerDisk[lastDisk] ?? 0;
+      final endRecords = _encodeEndRecords(
+        entryCount: _entries.length,
+        centralDirectoryOffset: cdOffset,
+        centralDirectorySize: centralSize,
+        zip64: archiveZip64,
+        commentBytes: _commentBytes,
+        diskNumber: lastDisk,
+        centralDirectoryDisk: cdDisk,
+        entriesOnDisk: entriesOnDisk,
+        diskWithZip64: lastDisk,
+        zip64OffsetInDisk: _offset,
+        totalDisks: lastDisk + 1,
+      );
+      await _writeRaw(endRecords);
+      if (!_volumes.last.flushAttempted) {
+        _volumes.last.flushAttempted = true;
+        await _sink.flush();
+      }
+      await _closeVolumes();
+    } catch (error, stackTrace) {
+      _recordFailure(error, stackTrace);
+      await _closeVolumes(ignoreErrors: true);
+      rethrow;
+    }
   }
 
   void _reserveName(String name) {
@@ -760,11 +1009,15 @@ final class ZipWriter with CloseGuard {
     Uint8List userExtra, {
     required bool zip64Sizes,
     required int localHeaderOffset,
+    int diskNumber = 0,
   }) {
     var extraLength = userExtra.length;
-    if (zip64Sizes) extraLength += _zip64ExtraLength;
-    if (localHeaderOffset >= _maxUint32) {
-      extraLength += zip64Sizes ? 8 : 12;
+    var zip64PayloadLength = 0;
+    if (zip64Sizes) zip64PayloadLength += 16;
+    if (localHeaderOffset >= _maxUint32) zip64PayloadLength += 8;
+    if (diskNumber >= _maxUint16) zip64PayloadLength += 4;
+    if (zip64PayloadLength > 0) {
+      extraLength += 4 + zip64PayloadLength;
     }
     if (extraLength > _maxUint16) {
       throw ZipException('Extra field exceeds 65535 bytes');
@@ -800,6 +1053,9 @@ final class ZipWriter with CloseGuard {
   }
 
   Future<void> _finishClose() async {
+    if (_partSize != null) {
+      return _finishMultiPartClose();
+    }
     var sinkCloseAttempted = false;
     Future<void> closeSinkIfConfigured() async {
       if (!_closeSink || sinkCloseAttempted) return;
@@ -889,4 +1145,12 @@ final class ZipWriter with CloseGuard {
       engine.close();
     }
   }
+}
+
+final class _WriterVolume {
+  _WriterVolume(this.sink);
+
+  final AsyncSink sink;
+  bool flushAttempted = false;
+  bool closeAttempted = false;
 }
