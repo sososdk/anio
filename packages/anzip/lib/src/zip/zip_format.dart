@@ -13,6 +13,7 @@ const int _flagStrongEncryption = 0x0040;
 const int _flagUtf8 = 0x0800;
 
 const int _zip64ExtraId = 0x0001;
+const int _zipAesExtraId = 0x9901;
 const int _maxUint16 = 0xFFFF;
 const int _maxUint32 = 0xFFFFFFFF;
 const int _maxSafeInteger = 0x1FFFFFFFFFFFFF; // 2^53 - 1

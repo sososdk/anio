@@ -53,32 +53,30 @@ Future<ZipReader> openZipReaderParts(
 
 /// Opens a multi-disk ZIP archive as a read-only [ZipFileSystem].
 ///
-/// See [openZipReaderParts] for part ordering and ownership. Close the
+/// See [openZipReaderParts] for part ordering and ownership. Pass [password]
+/// when entries are encrypted; unencrypted entries ignore it. Close the
 /// returned file system after all entry sources have been closed.
 Future<ZipFileSystem> openZipParts(
   FileSystem fileSystem,
-  List<Path> zipPaths,
-) => _openZipParts(fileSystem, List<Path>.of(zipPaths));
+  List<Path> zipPaths, {
+  String? password,
+}) => _openZipParts(fileSystem, List<Path>.of(zipPaths), password: password);
 
 /// Opens a single-disk ZIP archive stored in [fileSystem] at [zipPath] as a
 /// read-only [ZipFileSystem]. Multi-disk archives use [openZipParts].
 ///
+/// Pass [password] to read ZipCrypto or WinZip AES encrypted entries (UTF-8
+/// encoded password); unencrypted entries ignore it. A missing or wrong
+/// password causes [ZipReader.openRead] to throw a `ZipException` when a
+/// `source` is opened.
+///
 /// The returned file system owns the underlying ZIP reader; close it with
 /// [ZipFileSystem.close] after all entry sources have been closed.
-Future<ZipFileSystem> openZip(FileSystem fileSystem, Path zipPath) async {
-  final reader = await openZipReader(fileSystem, zipPath);
-  try {
-    final root = _buildZipTree(reader);
-    return ZipFileSystem._(reader, root);
-  } catch (_) {
-    try {
-      await reader.close();
-    } catch (_) {
-      // Preserve the original error.
-    }
-    rethrow;
-  }
-}
+Future<ZipFileSystem> openZip(
+  FileSystem fileSystem,
+  Path zipPath, {
+  String? password,
+}) => _openZip(fileSystem, zipPath, password: password);
 
 /// File system extensions for opening ZIP archives stored in files.
 extension FileSystemZipExtensions on FileSystem {
@@ -93,13 +91,16 @@ extension FileSystemZipExtensions on FileSystem {
       _openZipReaderParts(this, List<Path>.of(zipPaths));
 
   /// Opens multi-disk [zipPaths] as a read-only [ZipFileSystem].
-  Future<ZipFileSystem> openZipParts(List<Path> zipPaths) =>
-      _openZipParts(this, List<Path>.of(zipPaths));
+  ///
+  /// [password] is passed to encrypted entries; unencrypted entries ignore it.
+  Future<ZipFileSystem> openZipParts(List<Path> zipPaths, {String? password}) =>
+      _openZipParts(this, List<Path>.of(zipPaths), password: password);
 
   /// Opens the ZIP archive at [zipPath] as a read-only [ZipFileSystem].
   ///
-  /// See [openZip] for ownership and close requirements.
-  Future<ZipFileSystem> openZip(Path zipPath) => _openZip(this, zipPath);
+  /// See [openZip] for ownership, password, and close requirements.
+  Future<ZipFileSystem> openZip(Path zipPath, {String? password}) =>
+      _openZip(this, zipPath, password: password);
 }
 
 Future<ZipReader> _openZipReader(FileSystem fileSystem, Path zipPath) async {
@@ -107,11 +108,15 @@ Future<ZipReader> _openZipReader(FileSystem fileSystem, Path zipPath) async {
   return ZipReader.open(input);
 }
 
-Future<ZipFileSystem> _openZip(FileSystem fileSystem, Path zipPath) async {
+Future<ZipFileSystem> _openZip(
+  FileSystem fileSystem,
+  Path zipPath, {
+  String? password,
+}) async {
   final reader = await _openZipReader(fileSystem, zipPath);
   try {
     final root = _buildZipTree(reader);
-    return ZipFileSystem._(reader, root);
+    return ZipFileSystem._(reader, root, password: password);
   } catch (_) {
     try {
       await reader.close();
@@ -146,12 +151,13 @@ Future<ZipReader> _openZipReaderParts(
 
 Future<ZipFileSystem> _openZipParts(
   FileSystem fileSystem,
-  List<Path> zipPaths,
-) async {
+  List<Path> zipPaths, {
+  String? password,
+}) async {
   final reader = await _openZipReaderParts(fileSystem, zipPaths);
   try {
     final root = _buildZipTree(reader);
-    return ZipFileSystem._(reader, root);
+    return ZipFileSystem._(reader, root, password: password);
   } catch (_) {
     try {
       await reader.close();

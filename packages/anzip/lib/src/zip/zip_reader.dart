@@ -61,9 +61,8 @@ final class ZipReader with CloseGuard {
   /// [close] closes every part, and parsing failures close every part before
   /// rethrowing the original error.
   ///
-  /// This reader is read-only. Split-archive writing, in-place multi-disk
-  /// updates, and encrypted multi-disk entries are not supported. For multi-disk
-  /// readers, [ZipEntry.localHeaderOffset] is an offset in the concatenated
+  /// This reader is read-only. Split-archive writing and in-place multi-disk
+  /// updates are not supported. For multi-disk readers, [ZipEntry.localHeaderOffset] is an offset in the concatenated
   /// logical byte stream of all parts.
   static Future<ZipReader> openParts(List<ZipRandomAccess> parts) async {
     if (parts.isEmpty) {
@@ -407,18 +406,17 @@ final class ZipReader with CloseGuard {
 
   /// Opens a streaming decompression source for [entry].
   ///
-  /// Throws [ZipException] when the entry is encrypted, is a directory, uses
-  /// an unsupported compression method, or has an invalid local header.
-  Future<ZipEntrySource> openRead(ZipEntry entry) async {
+  /// For ZipCrypto or WinZip AES entries, pass the password in [password]
+  /// (encoded as UTF-8). The password is checked against the encryption header
+  /// or password verifier before returning; AES HMAC authentication is
+  /// verified when the source reaches its end. Passing a non-null [password]
+  /// for an unencrypted entry ignores it. Passing an empty string is allowed.
+  ///
+  /// Throws [ZipException] for missing or invalid passwords, unsupported
+  /// encryption/compression methods, directories, or invalid headers.
+  Future<ZipEntrySource> openRead(ZipEntry entry, {String? password}) async {
     checkOpen();
     _checkEntryOwner(entry);
-    if (entry.isEncrypted) {
-      throw ZipException(
-        'Encrypted entries are not supported',
-        entryName: entry.name,
-        offset: entry.localHeaderOffset,
-      );
-    }
     if (entry.isDirectory) {
       throw ZipException(
         'Cannot read a directory entry',
@@ -426,22 +424,71 @@ final class ZipReader with CloseGuard {
         offset: entry.localHeaderOffset,
       );
     }
+
+    final encryptionInfo = entry._encryptionInfo;
+    if (entry.isEncrypted) {
+      if (encryptionInfo == null ||
+          encryptionInfo.kind == _ZipEncryptionKind.unsupported) {
+        throw ZipException(
+          encryptionInfo?.error ?? 'Encrypted entries are not supported',
+          entryName: entry.name,
+          offset: entry.localHeaderOffset,
+        );
+      }
+      if (password == null) {
+        throw ZipException(
+          'Password required for encrypted entry',
+          entryName: entry.name,
+          offset: entry.localHeaderOffset,
+        );
+      }
+    }
+
     final compression = entry.compression;
     if (compression == null) {
       throw ZipException(
-        'Unsupported compression method ${entry.compressionMethod}',
+        'Unsupported compression method ${encryptionInfo?.aesCompressionMethod ?? entry.compressionMethod}',
+        entryName: entry.name,
+        offset: entry.localHeaderOffset,
+      );
+    }
+
+    var headerOverhead = 0;
+    var trailerOverhead = 0;
+    var aesSaltLength = 0;
+    var aesKeyLength = 0;
+    if (entry.isEncrypted) {
+      if (encryptionInfo!.kind == _ZipEncryptionKind.zipCrypto) {
+        headerOverhead = 12;
+      } else {
+        aesKeyLength = switch (encryptionInfo.aesStrength) {
+          1 => 16,
+          2 => 24,
+          _ => 32,
+        };
+        aesSaltLength = aesKeyLength ~/ 2;
+        headerOverhead = aesSaltLength + 2;
+        trailerOverhead = 10;
+      }
+    }
+    final ciphertextSize =
+        entry.compressedSize - headerOverhead - trailerOverhead;
+    if (ciphertextSize < 0) {
+      throw ZipException(
+        'Encrypted entry is truncated',
         entryName: entry.name,
         offset: entry.localHeaderOffset,
       );
     }
     if (compression == ZipCompression.store &&
-        entry.compressedSize != entry.uncompressedSize) {
+        ciphertextSize != entry.uncompressedSize) {
       throw ZipException(
         'Stored entry has mismatched compressed and uncompressed sizes',
         entryName: entry.name,
         offset: entry.localHeaderOffset,
       );
     }
+
     final localOffset = entry.localHeaderOffset;
     if (localOffset < 0 || localOffset + 30 > _archiveLength) {
       throw ZipException(
@@ -460,6 +507,7 @@ final class ZipReader with CloseGuard {
     }
     final localFlags = _readUint16(localHeader, 6);
     final localMethod = _readUint16(localHeader, 8);
+    final localModTime = _readUint16(localHeader, 10);
     final nameLength = _readUint16(localHeader, 26);
     final extraLength = _readUint16(localHeader, 28);
     if (localMethod != entry.compressionMethod) {
@@ -469,10 +517,10 @@ final class ZipReader with CloseGuard {
         offset: localOffset,
       );
     }
-    if ((localFlags & _flagEncrypted) != 0 ||
-        (localFlags & _flagStrongEncryption) != 0) {
+    const encryptionMask = _flagEncrypted | _flagStrongEncryption;
+    if ((localFlags & encryptionMask) != (entry.flags & encryptionMask)) {
       throw ZipException(
-        'Encrypted entries are not supported',
+        'Local header flags do not match central directory',
         entryName: entry.name,
         offset: localOffset,
       );
@@ -509,21 +557,129 @@ final class ZipReader with CloseGuard {
         offset: localOffset,
       );
     }
-    return ZipEntrySource._(
-      reader: this,
-      input: _input,
-      entry: entry,
-      dataOffset: dataOffset,
-      compression: compression,
-    );
+    if (entry.isEncrypted && entry.compressionMethod == 99) {
+      final localExtra = extraLength == 0
+          ? Uint8List(0)
+          : await _readExact(
+              _input,
+              localOffset + 30 + nameLength,
+              extraLength,
+            );
+      final localInfo = _parseCentralEncryptionInfo(
+        method: localMethod,
+        flags: localFlags,
+        extra: localExtra,
+      );
+      if (localInfo == null ||
+          localInfo.kind != _ZipEncryptionKind.winZipAes ||
+          localInfo.aesVersion != encryptionInfo!.aesVersion ||
+          localInfo.aesStrength != encryptionInfo.aesStrength ||
+          localInfo.aesCompressionMethod !=
+              encryptionInfo.aesCompressionMethod) {
+        throw ZipException(
+          'Local AES extra field does not match central directory',
+          entryName: entry.name,
+          offset: localOffset,
+        );
+      }
+    }
+
+    if (!entry.isEncrypted) {
+      return ZipEntrySource._(
+        reader: this,
+        input: _input,
+        entry: entry,
+        dataOffset: dataOffset,
+        compression: compression,
+        ciphertextOffset: dataOffset,
+        ciphertextSize: ciphertextSize,
+        decryptor: null,
+      );
+    }
+
+    final passwordBytes = utf8.encode(password!);
+    _ZipDecryptor? decryptor;
+    try {
+      var ciphertextOffset = dataOffset;
+      if (encryptionInfo!.kind == _ZipEncryptionKind.zipCrypto) {
+        final encryptedHeader = await _readExact(_input, dataOffset, 12);
+        final zipCrypto = _ZipCryptoDecryptor(passwordBytes);
+        decryptor = zipCrypto;
+        final plainHeader = zipCrypto.decryptHeader(encryptedHeader);
+        final hasDescriptor = (entry.flags & _flagDataDescriptor) != 0;
+        final expectedCheck =
+            (hasDescriptor ? (localModTime >>> 8) : (entry.crc32 >>> 24)) &
+            0xFF;
+        if (!_constantTimeEquals(
+          Uint8List.fromList(<int>[plainHeader[11]]),
+          <int>[expectedCheck],
+        )) {
+          throw ZipException(
+            'Invalid password',
+            entryName: entry.name,
+            offset: dataOffset,
+          );
+        }
+        ciphertextOffset = dataOffset + 12;
+      } else {
+        final saltAndVerifier = await _readExact(
+          _input,
+          dataOffset,
+          aesSaltLength + 2,
+        );
+        final salt = Uint8List.sublistView(saltAndVerifier, 0, aesSaltLength);
+        final passwordVerifier = Uint8List.sublistView(
+          saltAndVerifier,
+          aesSaltLength,
+        );
+        final derived = _deriveAesMaterial(passwordBytes, salt, aesKeyLength);
+        try {
+          final derivedVerifier = Uint8List.sublistView(
+            derived,
+            2 * aesKeyLength,
+          );
+          if (!_constantTimeEquals(derivedVerifier, passwordVerifier)) {
+            throw ZipException(
+              'Invalid password',
+              entryName: entry.name,
+              offset: dataOffset,
+            );
+          }
+          decryptor = _WinZipAesDecryptor.fromDerived(
+            derived,
+            aesKeyLength,
+            verifyCrc: encryptionInfo.aesVersion == 1,
+          );
+        } finally {
+          derived.fillRange(0, derived.length, 0);
+        }
+        ciphertextOffset = dataOffset + aesSaltLength + 2;
+      }
+
+      final activeDecryptor = decryptor;
+      decryptor = null; // Ownership transferred to ZipEntrySource.
+      return ZipEntrySource._(
+        reader: this,
+        input: _input,
+        entry: entry,
+        dataOffset: dataOffset,
+        compression: compression,
+        ciphertextOffset: ciphertextOffset,
+        ciphertextSize: ciphertextSize,
+        decryptor: activeDecryptor,
+      );
+    } finally {
+      decryptor?.dispose();
+      passwordBytes.fillRange(0, passwordBytes.length, 0);
+    }
   }
 
   /// Reads and verifies all bytes of [entry].
   ///
-  /// This allocates the full uncompressed entry in memory. Prefer [openRead]
-  /// for large entries.
-  Future<Uint8List> readBytes(ZipEntry entry) async {
-    final source = await openRead(entry);
+  /// Pass [password] for encrypted entries. This allocates the full
+  /// uncompressed entry in memory. Prefer [openRead] for large entries.
+  Future<Uint8List> readBytes(ZipEntry entry, {String? password}) async {
+    final source = await openRead(entry, password: password);
     try {
       final buffer = Buffer();
       while (true) {

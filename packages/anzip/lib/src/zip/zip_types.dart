@@ -77,6 +77,7 @@ final class ZipEntry {
     required this.isZip64,
     required this._rawNameBytes,
     required this._owner,
+    required this._encryptionInfo,
   });
 
   /// Entry name as stored in the archive.
@@ -88,22 +89,31 @@ final class ZipEntry {
   /// Whether this entry is marked as a symbolic link in its Unix mode bits.
   final bool isSymlink;
 
-  /// Whether this entry is encrypted.
+  /// Whether this entry is encrypted (ZipCrypto or WinZip AES).
   ///
-  /// Reading encrypted entries is not supported; [ZipReader.openRead] throws a
-  /// [ZipException] for them.
+  /// Reading ZipCrypto and WinZip AES entries is supported through
+  /// [ZipReader.openRead] / [ZipReader.readBytes] with a password.
   final bool isEncrypted;
 
   /// Numeric compression method from the central directory.
+  ///
+  /// WinZip AES entries store method `99` here; the actual compression method
+  /// is exposed by [compression].
   final int compressionMethod;
 
   /// Parsed compression method, or `null` when unsupported.
+  ///
+  /// For WinZip AES entries this is the actual compression method from the
+  /// `0x9901` extra field.
   final ZipCompression? compression;
 
   /// Uncompressed CRC-32 checksum as an unsigned 32-bit integer.
   final int crc32;
 
   /// Compressed size in bytes.
+  ///
+  /// For encrypted entries this includes the encryption header or salt and
+  /// password verifier and the authentication trailer, when present.
   final int compressedSize;
 
   /// Uncompressed size in bytes.
@@ -145,6 +155,7 @@ final class ZipEntry {
 
   final Uint8List _rawNameBytes;
   final Object _owner;
+  final _ZipEncryptionInfo? _encryptionInfo;
 }
 
 /// In-memory entry description used with [ZipEncoder].

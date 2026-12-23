@@ -9,7 +9,8 @@ archive libraries.
 
 - **`ZipReader`** — parse a single-disk archive from a `ZipRandomAccess` input
   or from an in-memory byte buffer with `ZipReader.decodeBytes`; open ordered
-  multi-disk parts with `ZipReader.openParts`.
+  multi-disk parts with `ZipReader.openParts`; decrypt ZipCrypto and WinZip AES
+  entries on read with `password`.
 - **`ZipStreamReader`** — sequentially parse a ZIP stream without random
   access, streaming each entry while it is read.
 - **`ZipEntrySource`** — stream decompressed bytes for one entry without
@@ -39,7 +40,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.5.0
+  anzip: ^3.6.0
 ```
 
 ## Quick start
@@ -213,6 +214,54 @@ try {
   DEFLATE stream can be recovered; known-size entries continue to use the
   platform inflater.
 
+### Encrypted ZIP reads (ZipCrypto and WinZip AES)
+
+Pass `password` to `ZipReader.openRead` or `ZipReader.readBytes` to decrypt
+ZipCrypto (traditional PKZIP encryption) and WinZip AES entries. AES supports
+AE-1 and AE-2 with AES-128, AES-192, and AES-256 key strengths, using Store or
+Deflate as the underlying compression. Decryption uses `pointycastle` (pure Dart)
+and works on both VM and Web platforms.
+
+```dart
+final reader = ZipReader.decodeBytes(encryptedZipBytes);
+try {
+  final entry = reader.entry('secret.txt')!;
+  final plain = await reader.readBytes(entry, password: 'my password');
+  print(utf8.decode(plain));
+} finally {
+  await reader.close();
+}
+```
+
+- Passwords are encoded as UTF-8. Only `null` means "no password supplied"; an
+  empty string is treated as an empty password. Passing `password` for an
+  unencrypted entry ignores it.
+- ZipCrypto checks its 12-byte encryption header check byte (high byte of CRC32,
+  or high byte of local DOS time when a data descriptor is used). WinZip AES
+  checks its 2-byte password verifier before opening the source.
+- The password verifier/check byte is not strong authentication. Wrong passwords
+  can pass that early check with small probability and fail later during
+  decompression, CRC32, or AES HMAC verification. ZipCrypto has weak
+  cryptographic strength and no authentication code.
+- AES entries verify a 10-byte HMAC-SHA1 authentication tag at the end of the
+  stream. AE-1 also verifies CRC32; AE-2 skips CRC32 per specification and relies
+  on HMAC. For encrypted entries, `compressedSize` includes encryption headers,
+  salt/verifier, and authentication trailer; `uncompressedSize` is plaintext size.
+- `ZipEntry.isEncrypted` remains `true` for encrypted entries. For AES entries
+  `compressionMethod` remains the raw value `99` and `compression` returns the
+  effective Store/Deflate method from the `0x9901` extra field.
+- AES plaintext produced before the end has not yet been authenticated. If a
+  streaming read later fails HMAC verification, discard output already consumed.
+  Early `source.close()` skips end-of-entry HMAC/CRC verification, matching the
+  behavior of unencrypted sources.
+- The local file header's WinZip AES `0x9901` extra field must also be present
+  and match the central directory version, vendor, key strength, and actual
+  compression method.
+- Non-AES strong encryption (`flags` bit 6 on methods other than `99`), other AES
+  versions/vendors/key strengths, and unsupported compression methods throw
+  `ZipException`. `ZipRewriter`, `updateZip`, and `ZipStreamReader` still do not
+  decrypt encrypted entries.
+
 ## Streaming writes
 
 ```dart
@@ -338,9 +387,9 @@ how readers classify the entry.
 
 ## Errors and verification
 
-- `ZipException` signals invalid ZIP structures, unsupported compression
-  methods, encrypted entries, malformed or unexpected multi-disk fields, CRC32
-  mismatches, and size mismatches.
+- `ZipException` signals invalid ZIP structures, unsupported compression or
+  encryption methods, missing/wrong passwords or failed authentication, CRC32
+  mismatches, size mismatches, and malformed or unexpected multi-disk fields.
 - `StateError` signals closed readers/sources/writers, a failed writer, or a
   source in an error state. Invalid arguments throw `ArgumentError` or
   `RangeError`.
@@ -356,10 +405,11 @@ how readers classify the entry.
 
 ## Notes and limitations
 
-- This release does not support encrypted entries, multi-disk writing, or
+- This release does not support encrypted writing, multi-disk writing, or
   in-place archive modification. `ZipReader.openParts` supports read-only
   multi-disk input. `ZipStreamReader` supports sequential, non-seekable
-  local-header parsing but does not parse central directories.
+  local-header parsing but does not parse central directories and does not
+  decrypt encrypted entries.
   `ZipRewriter` rewrites an archive into a new sink instead of modifying bytes
   in place; encrypted and unsupported entries cannot be rewritten.
 - `ZipStreamReader` exposes only local-header metadata. It does not expose
@@ -367,9 +417,11 @@ how readers classify the entry.
   comment. Store entries with data descriptors are unsupported. A descriptor
   with no signature whose CRC32 equals the descriptor signature cannot be
   identified as unsigned.
-- Encrypted entries are visible in `entries` with `isEncrypted == true`, but
-  `openRead`/`readBytes` throw `ZipException`. Multi-disk archives are rejected
-  by `ZipReader.open`/`decodeBytes` and are accepted only by
+- Encrypted entries are visible in `entries` with `isEncrypted == true`.
+  ZipCrypto and WinZip AES entries can be read with `openRead`/`readBytes` and
+  `password`; non-AES strong encryption and unsupported AES parameters throw
+  `ZipException`. Multi-disk archives are rejected by
+  `ZipReader.open`/`decodeBytes` and are accepted only by
   `ZipReader.openParts` with valid disk fields.
 - Entry names, comments, and extra fields are preserved as stored. `anzip`
   does not sanitize paths (`..`, absolute paths, drive letters) or extract

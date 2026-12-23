@@ -204,10 +204,11 @@ _ZipNode? _lookupZipNode(_ZipNode root, String normalizedPath) {
 /// are exposed as regular files. Write operations throw a
 /// [FileSystemException]; [close] releases the underlying ZIP reader.
 final class ZipFileSystem with CloseGuard implements FileSystem {
-  ZipFileSystem._(this._reader, this._root);
+  ZipFileSystem._(this._reader, this._root, {this._password});
 
   final ZipReader _reader;
   final _ZipNode _root;
+  final String? _password;
   final p.Context _pathContext = p.Context(style: p.Style.posix, current: '/');
   late final Path _rootPath = Path.parse('/', context: _pathContext);
 
@@ -347,7 +348,7 @@ final class ZipFileSystem with CloseGuard implements FileSystem {
     final node = _lookup(resolved);
     if (node == null) throw _zipNotFound(resolved);
     if (node.isDirectory) throw _zipIsADirectory(resolved);
-    return _reader.openRead(node.entry!);
+    return _reader.openRead(node.entry!, password: _password);
   }
 
   @override

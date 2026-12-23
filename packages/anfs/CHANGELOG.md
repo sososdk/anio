@@ -1,3 +1,9 @@
+## 0.5.0
+
+- Added optional `password` to `openZip`, `fs.openZip`, `openZipParts`, and `fs.openZipParts` for reading ZipCrypto and WinZip AES encrypted entries through `ZipFileSystem.source` and `read`.
+- Requires `anzip ^3.6.0`; unencrypted entries ignore `password`. Wrong/missing passwords and failed authentication throw `ZipException` on source opening.
+- Added memory, multi-part, and real-file encryption tests.
+
 ## 0.4.0
 
 - Added `openZipReaderParts`, `openZipParts`, and corresponding `FileSystem` extensions to `package:anfs/zip.dart` for read-only multi-part ZIP archives.

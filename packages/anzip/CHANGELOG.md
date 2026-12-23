@@ -1,3 +1,11 @@
+## 3.6.0
+
+- Added read-only decryption for ZipCrypto and WinZip AES (AE-1/AE-2 with AES-128/192/256) Store/Deflate entries through optional `password` on `ZipReader.openRead` and `ZipReader.readBytes`. Passwords are encoded as UTF-8.
+- Added AES `0x9901` metadata parsing: for WinZip AES entries `compression` now reports the effective compression method while `compressionMethod` remains `99` and `isEncrypted` remains `true`.
+- Added streaming decryption and WinZip AES password-verifier and 10-byte HMAC-SHA1 authentication checks; AE-2 skips CRC32 per specification while AE-1 and ZipCrypto verify CRC32.
+- Added `pointycastle: ^4.0.0` for pure Dart AES, PBKDF2-HMAC-SHA1, and HMAC-SHA1 so decryption works on VM and Web without native bindings.
+- Encrypted entries remain unsupported in `ZipRewriter` and `ZipStreamReader`; encryption writing is not supported. Added external-tool-verified fixtures, multi-part encryption tests, and anfs integration tests.
+
 ## 3.5.0
 
 - Added `ZipReader.openParts(List<ZipRandomAccess> parts)` for read-only access to ordered multi-disk/split ZIP parts (each part must be non-empty), including cross-part entry data and central directories, central-directory ZIP64 disk-number fields, ZIP64 EOCD/locator disk offsets, and optional first-part spanning signatures.

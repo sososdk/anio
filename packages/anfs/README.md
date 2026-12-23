@@ -53,7 +53,7 @@ runtime when a capability is optional.
 
 ```yaml
 dependencies:
-  anfs: ^0.4.0
+  anfs: ^0.5.0
 ```
 
 ## Quick start
@@ -127,7 +127,14 @@ Future<void> main() async {
 ```
 
 - `openZipReader` / `fs.openZipReader` streams entries and verifies CRC32 and
-  declared size when an entry is read to the end.
+  declared size when an entry is read to the end. Encrypted entries can be read
+  through the returned reader by passing `password` to `reader.openRead` or
+  `reader.readBytes`.
+- Pass `password` to `openZip` / `fs.openZip` (or `openZipParts` /
+  `fs.openZipParts`) to read ZipCrypto or WinZip AES encrypted entries through
+  `source` / `read`. Passwords are UTF-8 encoded; unencrypted entries ignore the
+  password. Missing/wrong passwords and failed authentication throw
+  `ZipException` when opening a source.
 - `openZipReaderParts` / `fs.openZipReaderParts` and `openZipParts` /
   `fs.openZipParts` open ordered multi-part ZIP files for read-only access.
   They own all opened part inputs and close them on close or failure. The
@@ -326,8 +333,8 @@ sink, or handle, or writing through a read-only handle, throws `StateError`.
 - `ZipFileSystem` is read-only; mutating methods throw
   `FileSystemException`, and `openReadOnly` / `openReadWrite` are not
   available. Multi-part readers and views are read-only; `updateZip` only
-  supports single-disk archive files. `anzip` does not support encrypted ZIP
-  entries, and ZIP writing uses `ZipWriter` directly over an `AsyncSink`.
+  supports single-disk archive files. Encryption writing is not supported, and
+  ZIP writing uses `ZipWriter` directly over an `AsyncSink`.
 
 ## Development
 

@@ -11,6 +11,7 @@ import 'package:anio/anio.dart';
 import 'package:anzip/anzip.dart' as anzip;
 import 'package:test/test.dart';
 
+import 'src/encrypted_fixtures.dart';
 import 'src/split_zip_builder.dart';
 
 final class _ChunkedSource implements AsyncSource {
@@ -202,4 +203,21 @@ void main() {
       await io.File(firstPath.toString()).delete();
     },
   );
+
+  test('reads encrypted ZIP with password on a real file system', () async {
+    final zipPath = tempPath / 'encrypted.zip';
+    await io.File(
+      zipPath.toString(),
+    ).writeAsBytes(base64.decode(winZipAesFixtureBase64));
+    final zipFs = await fs.openZip(zipPath, password: 'aes-password');
+    expect(
+      await zipFs.read(
+        Path.parse('/aes256_deflate.txt', context: zipFs.path),
+        (source) => source.readString(),
+      ),
+      'aes 256 deflated payload ' * 180,
+    );
+    await zipFs.close();
+    await io.File(zipPath.toString()).delete();
+  });
 }

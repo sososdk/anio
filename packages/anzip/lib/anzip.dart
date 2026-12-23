@@ -1,8 +1,9 @@
 /// Pure Dart ZIP archive reader and writer integrated with `anio`.
 ///
 /// Supports Store and Deflate compression, ZIP64, UTF-8 and CP437 names,
-/// random-access entry reads (including multi-disk parts), sequential
-/// non-seekable stream reads, streaming writes and rewrites, and CRC32 verification.
+/// random-access entry reads (including multi-disk parts and ZipCrypto / WinZip
+/// AES decryption), sequential non-seekable stream reads, streaming writes and
+/// rewrites, and CRC32 verification.
 library;
 
 import 'dart:async';
@@ -16,6 +17,14 @@ import 'src/compress/compression_engine.dart';
 import 'src/compress/inflate.dart';
 import 'src/crc32.dart';
 
+import 'package:pointycastle/api.dart' show KeyParameter;
+import 'package:pointycastle/block/aes.dart' show AESEngine;
+import 'package:pointycastle/digests/sha1.dart' show SHA1Digest;
+import 'package:pointycastle/key_derivators/api.dart' show Pbkdf2Parameters;
+import 'package:pointycastle/key_derivators/pbkdf2.dart'
+    show PBKDF2KeyDerivator;
+import 'package:pointycastle/macs/hmac.dart' show HMac;
+
 part 'src/zip/zip_types.dart';
 part 'src/zip/zip_text.dart';
 part 'src/zip/zip_random_access.dart';
@@ -23,6 +32,7 @@ part 'src/zip/zip_format.dart';
 part 'src/zip/zip_directory.dart';
 part 'src/zip/zip_reader.dart';
 part 'src/zip/zip_entry_source.dart';
+part 'src/zip/zip_crypto.dart';
 part 'src/zip/zip_stream_reader.dart';
 part 'src/zip/zip_writer.dart';
 part 'src/zip/zip_encoder.dart';

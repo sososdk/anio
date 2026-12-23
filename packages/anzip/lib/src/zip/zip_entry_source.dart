@@ -2,9 +2,14 @@ part of '../../anzip.dart';
 
 /// A streaming, decompressed view of one entry in a [ZipReader].
 ///
-/// The source verifies the entry's CRC32 and uncompressed size once the whole
-/// entry has been read. Closing the source early skips verification and does
-/// not close the reader or its underlying input.
+/// The source verifies the entry's uncompressed size and (when applicable)
+/// CRC32 once the whole entry has been read. Encrypted entries also verify their
+/// authentication tag at the end when present. Closing the source early skips
+/// verification and does not close the reader or its underlying input.
+///
+/// For encrypted entries, bytes produced before the end have not yet passed
+/// final authentication; callers reading untrusted data incrementally should
+/// discard already consumed output if reading later fails.
 final class ZipEntrySource with CloseGuard implements AsyncSource {
   ZipEntrySource._({
     required this._reader,
@@ -12,6 +17,9 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
     required this._entry,
     required this._dataOffset,
     required this._compression,
+    required this._ciphertextOffset,
+    required this._ciphertextSize,
+    required this._decryptor,
   }) {
     if (_compression == ZipCompression.deflate) {
       _engine = createDefaultCompressionCodec().createInflater();
@@ -25,6 +33,9 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
   final ZipEntry _entry;
   final int _dataOffset;
   final ZipCompression _compression;
+  final int _ciphertextOffset;
+  final int _ciphertextSize;
+  final _ZipDecryptor? _decryptor;
   final OperationQueue _queue = OperationQueue();
   final Buffer _output = Buffer();
   final Crc32 _crc = Crc32();
@@ -34,6 +45,8 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
   bool _inputFinished = false;
   bool _finished = false;
   bool _failed = false;
+
+  bool get _verifyCrc => _decryptor?.verifyCrc ?? true;
 
   @override
   Future<int> read(Buffer sink, int byteCount) {
@@ -71,18 +84,24 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
   }
 
   Future<bool> _produceStore() async {
-    if (_produced >= _entry.uncompressedSize) {
-      if (!_finished) _verifyFinal();
+    if (_compressedRead >= _ciphertextSize) {
+      if (!_finished) await _verifyFinal();
       return false;
     }
-    final remaining = _entry.uncompressedSize - _produced;
+    final remaining = _ciphertextSize - _compressedRead;
     final size = remaining < _readChunkSize ? remaining : _readChunkSize;
-    final bytes = await _readExact(_input, _dataOffset + _produced, size);
-    _crc.add(bytes);
+    final bytes = await _readExact(
+      _input,
+      _ciphertextOffset + _compressedRead,
+      size,
+    );
+    _decryptor?.decrypt(bytes, 0, bytes.length);
+    _compressedRead += bytes.length;
+    if (_verifyCrc) _crc.add(bytes);
     _produced += bytes.length;
     _output.writeBytes(bytes);
-    if (_produced == _entry.uncompressedSize) {
-      _verifyFinal();
+    if (_compressedRead == _ciphertextSize) {
+      await _verifyFinal();
     }
     return true;
   }
@@ -99,10 +118,10 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
         return true;
       }
       if (_engine!.isFinished) {
-        if (!_finished) _verifyFinal();
+        if (!_finished) await _verifyFinal();
         return _output.isNotEmpty;
       }
-      if (_compressedRead < _entry.compressedSize) {
+      if (_compressedRead < _ciphertextSize) {
         await _feedCompressed();
         continue;
       }
@@ -130,10 +149,10 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
         );
       }
       if (_engine!.isFinished) {
-        if (!_finished) _verifyFinal();
+        if (!_finished) await _verifyFinal();
         return;
       }
-      if (_compressedRead < _entry.compressedSize) {
+      if (_compressedRead < _ciphertextSize) {
         await _feedCompressed();
         continue;
       }
@@ -151,9 +170,14 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
   }
 
   Future<void> _feedCompressed() async {
-    final remaining = _entry.compressedSize - _compressedRead;
+    final remaining = _ciphertextSize - _compressedRead;
     final size = remaining < _readChunkSize ? remaining : _readChunkSize;
-    final bytes = await _readExact(_input, _dataOffset + _compressedRead, size);
+    final bytes = await _readExact(
+      _input,
+      _ciphertextOffset + _compressedRead,
+      size,
+    );
+    _decryptor?.decrypt(bytes, 0, bytes.length);
     _compressedRead += bytes.length;
     try {
       _engine!.addInput(bytes, 0, bytes.length);
@@ -210,12 +234,12 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
         offset: _dataOffset,
       );
     }
-    _crc.add(chunk);
+    if (_verifyCrc) _crc.add(chunk);
     _produced += chunk.length;
     _output.writeBytes(chunk);
   }
 
-  void _verifyFinal() {
+  Future<void> _verifyFinal() async {
     if (_produced != _entry.uncompressedSize) {
       throw ZipException(
         'Entry size mismatch: expected ${_entry.uncompressedSize} bytes, '
@@ -224,7 +248,39 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
         offset: _dataOffset,
       );
     }
-    if (_crc.value != _entry.crc32) {
+
+    final decryptor = _decryptor;
+    if (decryptor != null) {
+      if (decryptor.hasAuthentication) {
+        while (_compressedRead < _ciphertextSize) {
+          final remaining = _ciphertextSize - _compressedRead;
+          final size = remaining < _readChunkSize ? remaining : _readChunkSize;
+          final bytes = await _readExact(
+            _input,
+            _ciphertextOffset + _compressedRead,
+            size,
+          );
+          decryptor.authenticateOnly(bytes, 0, bytes.length);
+          _compressedRead += bytes.length;
+        }
+      }
+      if (decryptor.authTagLength > 0) {
+        final tag = await _readExact(
+          _input,
+          _ciphertextOffset + _ciphertextSize,
+          decryptor.authTagLength,
+        );
+        if (!decryptor.verifyTag(tag)) {
+          throw ZipException(
+            'Encrypted entry authentication failed',
+            entryName: _entry.name,
+            offset: _dataOffset,
+          );
+        }
+      }
+    }
+
+    if (_verifyCrc && _crc.value != _entry.crc32) {
       throw ZipException(
         'CRC32 mismatch: expected 0x${_entry.crc32.toRadixString(16)}, '
         'got 0x${_crc.value.toRadixString(16)}',
@@ -240,6 +296,7 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
     () => _queue.schedule(() async {
       _engine?.close();
       _engine = null;
+      _decryptor?.dispose();
       _output.clear();
     }),
   );

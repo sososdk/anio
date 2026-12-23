@@ -288,6 +288,21 @@ List<ZipEntry> _parseCentralDirectoryEntries({
     final compressedSize = zip64Compressed ?? compressed32;
     final encrypted =
         (flags & (_flagEncrypted | _flagStrongEncryption)) != 0 || method == 99;
+    final encryptionInfo = _parseCentralEncryptionInfo(
+      method: method,
+      flags: flags,
+      extra: extraBytes,
+    );
+    final ZipCompression? compression;
+    if (method == 99 &&
+        encryptionInfo != null &&
+        encryptionInfo.kind == _ZipEncryptionKind.winZipAes) {
+      compression = ZipCompression.fromMethod(
+        encryptionInfo.aesCompressionMethod!,
+      );
+    } else {
+      compression = ZipCompression.fromMethod(method);
+    }
     final name = _decodeEntryText(nameBytes, flags, 'entry name');
     final comment = commentBytes.isEmpty
         ? null
@@ -307,7 +322,7 @@ List<ZipEntry> _parseCentralDirectoryEntries({
         isSymlink: isSymlink,
         isEncrypted: encrypted,
         compressionMethod: method,
-        compression: ZipCompression.fromMethod(method),
+        compression: compression,
         crc32: crc32,
         compressedSize: compressedSize,
         uncompressedSize: uncompressedSize,
@@ -328,6 +343,7 @@ List<ZipEntry> _parseCentralDirectoryEntries({
             zip64ExtraSeen,
         rawNameBytes: nameBytes,
         owner: owner,
+        encryptionInfo: encryptionInfo,
       ),
     );
   }
