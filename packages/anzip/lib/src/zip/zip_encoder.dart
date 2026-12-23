@@ -21,6 +21,7 @@ final class ZipEncoder {
     final names = <String>{};
     final written = <_WrittenEntry>[];
     final output = BytesBuilder(copy: false);
+    Random? random;
     var offset = 0;
 
     void write(Uint8List bytes) {
@@ -41,6 +42,7 @@ final class ZipEncoder {
       final dosDateTime = _encodeDosDateTime(entry.lastModified);
       final extra = Uint8List.fromList(entry.extra);
       _validateExtra(extra);
+      if (entry.encryption != null) _validateEncryptionExtra(extra);
       if (!names.add(entry.name)) {
         throw ArgumentError.value(
           entry.name,
@@ -59,45 +61,63 @@ final class ZipEncoder {
           ? data
           : ZipWriter._compressBytes(compression, level, data);
       final crc32 = isDirectory ? 0 : Crc32.compute(data);
+      final encryption = entry.encryption;
+      final encrypted = encryption == null
+          ? null
+          : _encryptKnownPayload(
+              compressed: compressed,
+              crc32: crc32,
+              compression: compression,
+              encryption: encryption,
+              random: random ??= Random.secure(),
+            );
+      final body = encrypted?.body ?? compressed;
+      final flags = encoded.flags | (encrypted == null ? 0 : _flagEncrypted);
+      final method = encrypted?.method ?? compression.method;
+      final crcField = encrypted?.crcField ?? crc32;
+      final entryExtra = encrypted == null || encrypted.extra.isEmpty
+          ? extra
+          : _concatBytes(<Uint8List>[encrypted.extra, extra]);
       final zip64Sizes =
-          _zip64 ||
-          data.length >= _maxUint32 ||
-          compressed.length >= _maxUint32;
-      final versionNeeded = zip64Sizes ? _versionZip64 : _versionDefault;
+          _zip64 || data.length >= _maxUint32 || body.length >= _maxUint32;
+      final versionNeeded =
+          encrypted != null && encrypted.versionNeeded == _versionAes
+          ? _versionAes
+          : (zip64Sizes ? _versionZip64 : _versionDefault);
       final zip64Extra = zip64Sizes
           ? _buildZip64Extra(
               uncompressedSize: data.length,
-              compressedSize: compressed.length,
+              compressedSize: body.length,
             )
           : Uint8List(0);
-      final localExtra = _concatBytes(<Uint8List>[zip64Extra, extra]);
+      final localExtra = _concatBytes(<Uint8List>[zip64Extra, entryExtra]);
       if (localExtra.length > _maxUint16) {
         throw ZipException('Local extra field exceeds 65535 bytes');
       }
       final localHeaderOffset = offset;
       final header = _encodeLocalHeader(
         versionNeeded: versionNeeded,
-        flags: encoded.flags,
-        method: compression.method,
+        flags: flags,
+        method: method,
         dosDateTime: dosDateTime,
-        crc32: crc32,
-        compressedSize: zip64Sizes ? _maxUint32 : compressed.length,
+        crc32: crcField,
+        compressedSize: zip64Sizes ? _maxUint32 : body.length,
         uncompressedSize: zip64Sizes ? _maxUint32 : data.length,
         nameBytes: encoded.nameBytes,
         extra: localExtra,
       );
       write(header);
-      write(compressed);
+      write(body);
       written.add(
         _WrittenEntry(
           nameBytes: encoded.nameBytes,
           commentBytes: encoded.commentBytes,
-          userExtra: extra,
-          flags: encoded.flags,
-          method: compression.method,
+          userExtra: entryExtra,
+          flags: flags,
+          method: method,
           dosDateTime: dosDateTime,
-          crc32: crc32,
-          compressedSize: compressed.length,
+          crc32: crcField,
+          compressedSize: body.length,
           uncompressedSize: data.length,
           localHeaderOffset: localHeaderOffset,
           versionMadeBy: _versionMadeByUnix,

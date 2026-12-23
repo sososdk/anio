@@ -1,3 +1,9 @@
+## 0.6.0
+
+- Added optional `sourcePassword` to `updateZip` to decrypt encrypted source entries copied by the build callback. Per-entry output encryption is controlled by passing `ZipEncryptionOptions` to `ZipRewriter.copyEntry`, `copyAll`, or the `add*` methods inside the callback; omitting it writes plaintext.
+- Re-exported `ZipCompression`, `ZipEncryption`, and `ZipEncryptionOptions` from `package:anfs/zip.dart`.
+- Requires `anzip ^3.7.0`; added encrypted `updateZip` coverage for re-encryption, removing encryption, mixed per-entry output, and failure cleanup.
+
 ## 0.5.0
 
 - Added optional `password` to `openZip`, `fs.openZip`, `openZipParts`, and `fs.openZipParts` for reading ZipCrypto and WinZip AES encrypted entries through `ZipFileSystem.source` and `read`.

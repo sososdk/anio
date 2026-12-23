@@ -1,5 +1,41 @@
 part of '../../anzip.dart';
 
+/// Encryption method used when writing ZIP entries.
+enum ZipEncryption {
+  /// Traditional PKZIP ZipCrypto encryption.
+  zipCrypto,
+
+  /// WinZip AES-128 with AE-2 authentication.
+  winZipAes128,
+
+  /// WinZip AES-192 with AE-2 authentication.
+  winZipAes192,
+
+  /// WinZip AES-256 with AE-2 authentication.
+  winZipAes256,
+}
+
+/// Per-entry encryption settings for ZIP writing.
+///
+/// Passwords are encoded as UTF-8. An empty password is valid. WinZip AES
+/// entries are always written as AE-2, which stores a zero CRC field and
+/// authenticates the ciphertext with HMAC-SHA1.
+final class ZipEncryptionOptions {
+  /// Creates encryption settings with [password] and [encryption].
+  ///
+  /// [encryption] defaults to [ZipEncryption.winZipAes256].
+  const ZipEncryptionOptions({
+    required this.password,
+    this.encryption = ZipEncryption.winZipAes256,
+  });
+
+  /// Password used to encrypt the entry.
+  final String password;
+
+  /// Encryption algorithm used for the entry.
+  final ZipEncryption encryption;
+}
+
 /// Compression methods supported by `anzip`.
 enum ZipCompression {
   /// No compression (method 0).
@@ -161,6 +197,8 @@ final class ZipEntry {
 /// In-memory entry description used with [ZipEncoder].
 final class ZipEntryData {
   /// Creates a file entry with [bytes] as its uncompressed content.
+  ///
+  /// [encryption] encrypts this entry when provided; `null` writes plaintext.
   ZipEntryData.bytes(
     this.name,
     List<int> bytes, {
@@ -170,6 +208,7 @@ final class ZipEntryData {
     this.comment,
     List<int>? extra,
     int? externalAttributes,
+    this.encryption,
   }) : data = Uint8List.fromList(bytes),
        extra = extra == null ? Uint8List(0) : Uint8List.fromList(extra),
        lastModified = lastModified ?? DateTime.now(),
@@ -187,7 +226,8 @@ final class ZipEntryData {
 
   /// Creates an empty directory entry.
   ///
-  /// The stored name always ends with `/`. Directories use Store compression.
+  /// The stored name always ends with `/`. Directories use Store compression
+  /// and are never encrypted.
   ZipEntryData.directory(
     String name, {
     DateTime? lastModified,
@@ -202,13 +242,15 @@ final class ZipEntryData {
        compressionLevel = 0,
        isDirectory = true,
        isSymlink = false,
+       encryption = null,
        externalAttributes = _validateExternalAttributes(externalAttributes);
 
   /// Creates a symbolic-link entry whose content is the UTF-8 [target].
   ///
   /// Symbolic links default to Store compression and Unix symlink attributes
   /// (`0120777 << 16`). [name] must not end with `/` and [target] must not be
-  /// empty.
+  /// empty. [encryption] encrypts this entry when provided; `null` writes
+  /// plaintext.
   ZipEntryData.symlink(
     String name,
     String target, {
@@ -218,6 +260,7 @@ final class ZipEntryData {
     this.comment,
     List<int>? extra,
     int? externalAttributes,
+    this.encryption,
   }) : name = name,
        data = Uint8List.fromList(utf8.encode(target)),
        extra = extra == null ? Uint8List(0) : Uint8List.fromList(extra),
@@ -269,6 +312,11 @@ final class ZipEntryData {
   /// When `null`, the encoder uses the default Unix attributes for the entry
   /// kind: directory, symbolic link, or regular file.
   final int? externalAttributes;
+
+  /// Optional per-entry encryption settings, or `null` for plaintext.
+  ///
+  /// Always `null` for directory entries.
+  final ZipEncryptionOptions? encryption;
 }
 
 int? _validateExternalAttributes(int? value) {

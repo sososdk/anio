@@ -1,3 +1,10 @@
+## 3.7.0
+
+- Added per-entry encryption writing for ZipCrypto and WinZip AES (AE-2, AES-128/192/256) through `ZipEncryption`, `ZipEncryptionOptions`, `ZipWriter` (`addBytes`/`addSource`/`addSymlink`), and `ZipEntryData`/`ZipEncoder`. Directories remain unencrypted.
+- Added `ZipRewriter` support for decrypting encrypted source entries with `sourcePassword` and encrypting copied or newly added entries per call via `encryption`; managed ZIP64 and AES `0x9901` extras are stripped and regenerated. Added `sourcePassword` to `anfs.updateZip`.
+- Added `ZipStreamReader` decryption for ZipCrypto and WinZip AES (AE-1/AE-2, Store/Deflate, including encrypted Deflate data descriptors) with `password` and `ZipStreamEntry.isEncrypted`. Missing passwords, malformed encryption metadata, and passwords that fail the early check byte/verifier fail in `nextEntry`; because those checks are short, wrong passwords can fail later during decompression, CRC32, or HMAC verification. AES HMAC tags are verified at the end of the stream, AE-1/ZipCrypto verify CRC32, and AE-2 skips CRC32. Store entries with data descriptors remain unsupported.
+- Added writer/rewriter/stream encryption tests, empty and UTF-8 password coverage, ZIP64 encrypted writing, and mixed plaintext/encrypted archive coverage. Writing uses `Random.secure()` for salts and encryption headers.
+
 ## 3.6.0
 
 - Added read-only decryption for ZipCrypto and WinZip AES (AE-1/AE-2 with AES-128/192/256) Store/Deflate entries through optional `password` on `ZipReader.openRead` and `ZipReader.readBytes`. Passwords are encoded as UTF-8.

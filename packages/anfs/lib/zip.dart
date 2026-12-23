@@ -18,7 +18,15 @@ import 'package:path/path.dart' as p;
 import 'anfs.dart';
 
 export 'package:anzip/anzip.dart'
-    show ZipEntry, ZipEntrySource, ZipException, ZipReader, ZipRewriter;
+    show
+        ZipCompression,
+        ZipEncryption,
+        ZipEncryptionOptions,
+        ZipEntry,
+        ZipEntrySource,
+        ZipException,
+        ZipReader,
+        ZipRewriter;
 
 part 'src/zip/zip_random_access.dart';
 part 'src/zip/zip_file_system.dart';

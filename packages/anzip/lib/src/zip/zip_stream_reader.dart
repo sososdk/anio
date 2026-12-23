@@ -30,8 +30,20 @@ int _readZip64Value(
 /// may use a data descriptor (general purpose bit 3); those entries are decoded
 /// with the pure Dart inflater so the bytes after the compressed stream can be
 /// recovered. Store entries with a data descriptor cannot be parsed
-/// sequentially and are rejected. Encrypted entries and unsupported compression
-/// methods are also rejected.
+/// sequentially and are rejected. Unsupported compression methods are rejected.
+///
+/// Encrypted entries can be decrypted by passing [password] (UTF-8 encoded;
+/// an empty string is a valid empty password). ZipCrypto and WinZip AES
+/// (AE-1/AE-2, AES-128/192/256) Store and Deflate entries are supported.
+/// Missing passwords, malformed encryption metadata, and passwords that fail
+/// the early ZipCrypto check byte or WinZip AES password verifier fail in
+/// [nextEntry]. Because those early checks are short, a wrong password can
+/// pass them and fail later during decompression, CRC32, or AES HMAC
+/// verification while reading the entry. AES authentication tags are verified
+/// at the end of the entry; closing an entry early skips final verification.
+/// Plaintext produced before the end has not yet been authenticated, so callers
+/// reading untrusted data incrementally should discard already consumed output
+/// if a later read fails. Unencrypted entries ignore [password].
 ///
 /// When `closeInput` is `true`, the reader owns [input] and [close] closes it.
 /// A failed read leaves the reader in a failed state; close it to release
@@ -53,15 +65,19 @@ final class ZipStreamReader with CloseGuard {
   /// Creates a sequential reader over [input].
   ///
   /// When [closeInput] is `true`, [close] also closes [input]; otherwise the
-  /// caller remains responsible for closing it.
-  ZipStreamReader(AsyncSource input, {bool closeInput = true})
+  /// caller remains responsible for closing it. Pass [password] to decrypt
+  /// encrypted entries; unencrypted entries ignore it.
+  ZipStreamReader(AsyncSource input, {bool closeInput = true, String? password})
     : _source = input,
       // ignore: prefer_initializing_formals
       _closeInput = closeInput,
+      // ignore: prefer_initializing_formals
+      _password = password,
       _input = _StreamInput(input);
 
   final AsyncSource _source;
   final bool _closeInput;
+  final String? _password;
   final _StreamInput _input;
   final OperationQueue _queue = OperationQueue();
   ZipStreamEntry? _entry;
@@ -148,28 +164,6 @@ final class ZipStreamReader with CloseGuard {
     final nameLength = _readUint16(fixed, 22);
     final extraLength = _readUint16(fixed, 24);
 
-    if ((flags & (_flagEncrypted | _flagStrongEncryption)) != 0 ||
-        method == 99) {
-      throw ZipException(
-        'Encrypted entries are not supported',
-        offset: headerOffset,
-      );
-    }
-    final compression = ZipCompression.fromMethod(method);
-    if (compression == null) {
-      throw ZipException(
-        'Unsupported compression method $method',
-        offset: headerOffset,
-      );
-    }
-    final hasDataDescriptor = (flags & _flagDataDescriptor) != 0;
-    if (hasDataDescriptor && compression == ZipCompression.store) {
-      throw ZipException(
-        'Stored entries with data descriptors are not supported',
-        offset: headerOffset,
-      );
-    }
-
     final nameBytes = await _input.readExactly(
       nameLength,
       what: 'entry name',
@@ -247,6 +241,43 @@ final class ZipStreamReader with CloseGuard {
         uncompressed32 == _maxUint32 ||
         compressed32 == _maxUint32 ||
         zip64ExtraSeen;
+    final hasDataDescriptor = (flags & _flagDataDescriptor) != 0;
+    final encryptionInfo = _parseCentralEncryptionInfo(
+      method: method,
+      flags: flags,
+      extra: extra,
+    );
+    if (encryptionInfo != null &&
+        encryptionInfo.kind == _ZipEncryptionKind.unsupported) {
+      throw ZipException(
+        encryptionInfo.error ?? 'Encrypted entries are not supported',
+        offset: headerOffset,
+      );
+    }
+    final isEncrypted = encryptionInfo != null;
+    final isAes = encryptionInfo?.kind == _ZipEncryptionKind.winZipAes;
+    final int effectiveMethod;
+    final ZipCompression? compression;
+    if (isAes) {
+      effectiveMethod = encryptionInfo!.aesCompressionMethod!;
+      compression = ZipCompression.fromMethod(effectiveMethod);
+    } else {
+      effectiveMethod = method;
+      compression = ZipCompression.fromMethod(method);
+    }
+    if (compression == null) {
+      throw ZipException(
+        'Unsupported compression method $effectiveMethod',
+        offset: headerOffset,
+      );
+    }
+    if (hasDataDescriptor && compression == ZipCompression.store) {
+      throw ZipException(
+        'Stored entries with data descriptors are not supported',
+        offset: headerOffset,
+      );
+    }
+
     int? knownCrc;
     int? knownCompressed;
     int? knownUncompressed;
@@ -266,12 +297,149 @@ final class ZipStreamReader with CloseGuard {
       knownCrc = crc32;
       knownCompressed = zip64Compressed ?? compressed32;
       knownUncompressed = zip64Uncompressed ?? uncompressed32;
-      if (compression == ZipCompression.store &&
+      if (!isEncrypted &&
+          compression == ZipCompression.store &&
           knownCompressed != knownUncompressed) {
         throw ZipException(
           'Stored entry has mismatched compressed and uncompressed sizes',
           offset: headerOffset,
         );
+      }
+    }
+
+    var headerOverhead = 0;
+    var trailerOverhead = 0;
+    var verifyCrc = true;
+    int? knownCiphertext;
+    if (isEncrypted) {
+      final keyLength = isAes
+          ? switch (encryptionInfo.aesStrength!) {
+              1 => 16,
+              2 => 24,
+              _ => 32,
+            }
+          : 0;
+      if (isAes) {
+        headerOverhead = keyLength ~/ 2 + 2;
+        trailerOverhead = 10;
+        verifyCrc = encryptionInfo.aesVersion == 1;
+      } else {
+        headerOverhead = 12;
+      }
+      if (!hasDataDescriptor) {
+        final ciphertextSize =
+            knownCompressed! - headerOverhead - trailerOverhead;
+        if (ciphertextSize < 0) {
+          throw ZipException(
+            'Encrypted entry is truncated',
+            entryName: name,
+            offset: headerOffset,
+          );
+        }
+        if (compression == ZipCompression.store &&
+            ciphertextSize != knownUncompressed) {
+          throw ZipException(
+            'Stored entry has mismatched compressed and uncompressed sizes',
+            entryName: name,
+            offset: headerOffset,
+          );
+        }
+        knownCiphertext = ciphertextSize;
+      }
+      if (_password == null) {
+        throw ZipException(
+          'Password required for encrypted entry',
+          entryName: name,
+          offset: headerOffset,
+        );
+      }
+      final passwordBytes = Uint8List.fromList(utf8.encode(_password));
+      _ZipDecryptor? decryptor;
+      try {
+        if (!isAes) {
+          final encryptedHeader = await _input.readExactly(
+            12,
+            what: 'encryption header',
+            entryName: name,
+            offset: headerOffset,
+          );
+          final zipCrypto = _ZipCryptoDecryptor(passwordBytes);
+          decryptor = zipCrypto;
+          final plainHeader = zipCrypto.decryptHeader(encryptedHeader);
+          final expectedCheck =
+              (hasDataDescriptor ? (modTime >>> 8) : (crc32 >>> 24)) & 0xFF;
+          if (!_constantTimeEquals(
+            Uint8List.fromList(<int>[plainHeader[11]]),
+            <int>[expectedCheck],
+          )) {
+            throw ZipException(
+              'Invalid password',
+              entryName: name,
+              offset: headerOffset,
+            );
+          }
+        } else {
+          final saltLength = keyLength ~/ 2;
+          final saltAndVerifier = await _input.readExactly(
+            saltLength + 2,
+            what: 'encryption header',
+            entryName: name,
+            offset: headerOffset,
+          );
+          final salt = Uint8List.sublistView(saltAndVerifier, 0, saltLength);
+          final passwordVerifier = Uint8List.sublistView(
+            saltAndVerifier,
+            saltLength,
+          );
+          final derived = _deriveAesMaterial(passwordBytes, salt, keyLength);
+          try {
+            final derivedVerifier = Uint8List.sublistView(
+              derived,
+              2 * keyLength,
+            );
+            if (!_constantTimeEquals(derivedVerifier, passwordVerifier)) {
+              throw ZipException(
+                'Invalid password',
+                entryName: name,
+                offset: headerOffset,
+              );
+            }
+            decryptor = _WinZipAesDecryptor.fromDerived(
+              derived,
+              keyLength,
+              verifyCrc: encryptionInfo.aesVersion == 1,
+            );
+          } finally {
+            derived.fillRange(0, derived.length, 0);
+          }
+        }
+        return _StreamHeader(
+          name: name,
+          flags: flags,
+          compressionMethod: method,
+          compression: compression,
+          lastModified: _decodeDosDateTime((modDate << 16) | modTime),
+          extra: Uint8List.fromList(extra),
+          isDirectory: name.endsWith('/'),
+          hasDataDescriptor: hasDataDescriptor,
+          isZip64: isZip64,
+          crc32: knownCrc,
+          compressedSize: knownCompressed,
+          uncompressedSize: knownUncompressed,
+          dataOffset: _input.position,
+          isEncrypted: true,
+          isAes: isAes,
+          verifyCrc: verifyCrc,
+          headerOverhead: headerOverhead,
+          trailerOverhead: trailerOverhead,
+          ciphertextSize: knownCiphertext,
+          decryptor: decryptor,
+        );
+      } catch (error) {
+        decryptor?.dispose();
+        rethrow;
+      } finally {
+        passwordBytes.fillRange(0, passwordBytes.length, 0);
       }
     }
 
@@ -289,6 +457,13 @@ final class ZipStreamReader with CloseGuard {
       compressedSize: knownCompressed,
       uncompressedSize: knownUncompressed,
       dataOffset: dataOffset,
+      isEncrypted: false,
+      isAes: false,
+      verifyCrc: true,
+      headerOverhead: 0,
+      trailerOverhead: 0,
+      ciphertextSize: knownCompressed,
+      decryptor: null,
     );
   }
 
@@ -343,6 +518,7 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
   final Buffer _output = Buffer();
   final Crc32 _crc = Crc32();
   InflateEngine? _engine;
+  Uint8List? _pendingRawChunk;
   int _compressedFed = 0;
   int _produced = 0;
   int? _actualCrc;
@@ -359,10 +535,19 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
   /// Whether the entry name ends with `/`.
   bool get isDirectory => _header.isDirectory;
 
+  /// Whether the entry is encrypted (ZipCrypto or WinZip AES).
+  bool get isEncrypted => _header.isEncrypted;
+
   /// The numeric compression method from the local file header.
+  ///
+  /// WinZip AES entries store method `99` here; the effective compression
+  /// method is exposed by [compression].
   int get compressionMethod => _header.compressionMethod;
 
   /// The parsed compression method.
+  ///
+  /// For WinZip AES entries this is the effective Store/Deflate method from
+  /// the `0x9901` extra field.
   ZipCompression get compression => _header.compression;
 
   /// The general purpose bit flags from the local file header.
@@ -468,7 +653,7 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
   Future<bool> _produceStore() async {
     final size = _header.uncompressedSize!;
     if (_produced >= size) {
-      if (!_finished) _verifyKnown();
+      if (!_finished) await _verifyKnown();
       return false;
     }
     final remaining = size - _produced;
@@ -479,11 +664,12 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
       entryName: name,
       offset: _header.dataOffset,
     );
-    _crc.add(bytes);
+    _header.decryptor?.decrypt(bytes, 0, bytes.length);
+    if (_header.verifyCrc) _crc.add(bytes);
     _produced += bytes.length;
     _compressedFed += bytes.length;
     _output.writeBytes(bytes);
-    if (_produced == size) _verifyKnown();
+    if (_produced == size) await _verifyKnown();
     return true;
   }
 
@@ -502,7 +688,7 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
         await _finishDeflateKnown();
         return _output.isNotEmpty;
       }
-      if (_compressedFed < _header.compressedSize!) {
+      if (_compressedFed < _header.ciphertextSize!) {
         await _feedDeflateKnown();
         continue;
       }
@@ -531,19 +717,14 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
         );
       }
       if (engine.isFinished) {
-        final remaining = _header.compressedSize! - _compressedFed;
+        final remaining = _header.ciphertextSize! - _compressedFed;
         if (remaining > 0) {
-          await _input.skip(
-            remaining,
-            what: 'deflate entry data',
-            entryName: name,
-            offset: _header.dataOffset,
-          );
+          await _consumeRemainingCiphertext(remaining);
         }
-        _verifyKnown();
+        await _verifyKnown();
         return;
       }
-      if (_compressedFed < _header.compressedSize!) {
+      if (_compressedFed < _header.ciphertextSize!) {
         await _feedDeflateKnown();
         continue;
       }
@@ -560,8 +741,36 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
     }
   }
 
+  Future<void> _consumeRemainingCiphertext(int count) async {
+    if (_header.isEncrypted && _header.isAes) {
+      var remaining = count;
+      while (remaining > 0) {
+        final byteCount = remaining < _readChunkSize
+            ? remaining
+            : _readChunkSize;
+        final bytes = await _input.readExactly(
+          byteCount,
+          what: 'deflate entry data',
+          entryName: name,
+          offset: _header.dataOffset,
+        );
+        _header.decryptor!.authenticateOnly(bytes, 0, bytes.length);
+        _compressedFed += bytes.length;
+        remaining -= bytes.length;
+      }
+      return;
+    }
+    await _input.skip(
+      count,
+      what: 'deflate entry data',
+      entryName: name,
+      offset: _header.dataOffset,
+    );
+    _compressedFed += count;
+  }
+
   Future<void> _feedDeflateKnown() async {
-    final remaining = _header.compressedSize! - _compressedFed;
+    final remaining = _header.ciphertextSize! - _compressedFed;
     final byteCount = remaining < _readChunkSize ? remaining : _readChunkSize;
     final bytes = await _input.readExactly(
       byteCount,
@@ -570,6 +779,7 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
       offset: _header.dataOffset,
     );
     _compressedFed += bytes.length;
+    _header.decryptor?.decrypt(bytes, 0, bytes.length);
     _addEngineInput(bytes);
   }
 
@@ -589,6 +799,15 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
         return false;
       }
       if (!_input.eof) {
+        if (_header.isEncrypted) {
+          final pending = _pendingRawChunk;
+          if (pending != null) {
+            if (_header.isAes) {
+              _header.decryptor!.authenticateOnly(pending, 0, pending.length);
+            }
+            _pendingRawChunk = null;
+          }
+        }
         final bytes = await _input.takeAvailable(_readChunkSize);
         if (bytes == null) {
           _inputFinished = true;
@@ -596,7 +815,18 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
           continue;
         }
         _compressedFed += bytes.length;
-        _addEngineInput(bytes);
+        if (_header.isEncrypted) {
+          final plain = Uint8List.fromList(bytes);
+          _header.decryptor!.decryptWithoutAuthentication(
+            plain,
+            0,
+            plain.length,
+          );
+          _pendingRawChunk = bytes;
+          _addEngineInput(plain);
+        } else {
+          _addEngineInput(bytes);
+        }
         continue;
       }
       if (!_inputFinished) {
@@ -622,12 +852,50 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
       );
     }
     final leftover = engine.takeRemainingInput();
-    _input.pushback(leftover);
-    final consumedCompressed = _compressedFed - leftover.length;
+    final int consumedCompressed;
+    if (_header.isEncrypted) {
+      final pending = _pendingRawChunk;
+      if (pending == null || leftover.length > pending.length) {
+        throw ZipException(
+          'Invalid deflate data',
+          entryName: name,
+          offset: _header.dataOffset,
+        );
+      }
+      final consumedInPending = pending.length - leftover.length;
+      if (_header.isAes && consumedInPending > 0) {
+        _header.decryptor!.authenticateOnly(pending, 0, consumedInPending);
+      }
+      _input.pushback(Uint8List.sublistView(pending, consumedInPending));
+      _pendingRawChunk = null;
+      consumedCompressed = _compressedFed - leftover.length;
+      if (_header.isAes) {
+        final tag = await _input.readExactly(
+          _header.trailerOverhead,
+          what: 'authentication tag',
+          entryName: name,
+          offset: _header.dataOffset,
+        );
+        if (!_header.decryptor!.verifyTag(tag)) {
+          throw ZipException(
+            'Encrypted entry authentication failed',
+            entryName: name,
+            offset: _header.dataOffset,
+          );
+        }
+      }
+    } else {
+      _input.pushback(leftover);
+      consumedCompressed = _compressedFed - leftover.length;
+    }
+    final expectedCompressedSize = _header.isEncrypted
+        ? _header.headerOverhead + consumedCompressed + _header.trailerOverhead
+        : consumedCompressed;
     await _readDescriptor(
       verify: true,
+      verifyCrc: _header.verifyCrc,
       expectedCrc: _crc.value,
-      expectedCompressedSize: consumedCompressed,
+      expectedCompressedSize: expectedCompressedSize,
       expectedUncompressedSize: _produced,
     );
     _finished = true;
@@ -635,6 +903,7 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
 
   Future<void> _readDescriptor({
     required bool verify,
+    bool verifyCrc = true,
     int? expectedCrc,
     int? expectedCompressedSize,
     int? expectedUncompressedSize,
@@ -706,7 +975,7 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
     }
 
     if (!verify) return;
-    if (crc != expectedCrc) {
+    if (verifyCrc && crc != expectedCrc) {
       throw ZipException(
         'CRC32 mismatch: expected 0x${expectedCrc!.toRadixString(16)}, '
         'got 0x${crc.toRadixString(16)}',
@@ -744,18 +1013,18 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
         offset: _header.dataOffset,
       );
     }
-    _crc.add(chunk);
+    if (_header.verifyCrc) _crc.add(chunk);
     _produced += chunk.length;
     _output.writeBytes(chunk);
   }
 
   void _acceptDescriptorOutput(Uint8List chunk) {
-    _crc.add(chunk);
+    if (_header.verifyCrc) _crc.add(chunk);
     _produced += chunk.length;
     _output.writeBytes(chunk);
   }
 
-  void _verifyKnown() {
+  Future<void> _verifyKnown() async {
     final expectedSize = _header.uncompressedSize!;
     if (_produced != expectedSize) {
       throw ZipException(
@@ -764,17 +1033,35 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
         offset: _header.dataOffset,
       );
     }
-    final expectedCrc = _header.crc32!;
-    if (_crc.value != expectedCrc) {
-      throw ZipException(
-        'CRC32 mismatch: expected 0x${expectedCrc.toRadixString(16)}, '
-        'got 0x${_crc.value.toRadixString(16)}',
+    final decryptor = _header.decryptor;
+    if (decryptor != null && _header.trailerOverhead > 0) {
+      final tag = await _input.readExactly(
+        decryptor.authTagLength,
+        what: 'authentication tag',
         entryName: name,
         offset: _header.dataOffset,
       );
+      if (!decryptor.verifyTag(tag)) {
+        throw ZipException(
+          'Encrypted entry authentication failed',
+          entryName: name,
+          offset: _header.dataOffset,
+        );
+      }
+    }
+    if (_header.verifyCrc) {
+      final expectedCrc = _header.crc32!;
+      if (_crc.value != expectedCrc) {
+        throw ZipException(
+          'CRC32 mismatch: expected 0x${expectedCrc.toRadixString(16)}, '
+          'got 0x${_crc.value.toRadixString(16)}',
+          entryName: name,
+          offset: _header.dataOffset,
+        );
+      }
     }
     _finished = true;
-    _actualCrc = expectedCrc;
+    _actualCrc = _header.crc32;
     _actualCompressedSize = _header.compressedSize;
     _actualUncompressedSize = expectedSize;
   }
@@ -843,11 +1130,19 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
   }
 
   Future<void> _skipKnownData() async {
-    final remaining = _header.compressedSize! - _compressedFed;
+    final remaining = _header.ciphertextSize! - _compressedFed;
     if (remaining > 0) {
       await _input.skip(
         remaining,
         what: 'entry data',
+        entryName: name,
+        offset: _header.dataOffset,
+      );
+    }
+    if (_header.trailerOverhead > 0) {
+      await _input.skip(
+        _header.trailerOverhead,
+        what: 'authentication tag',
         entryName: name,
         offset: _header.dataOffset,
       );
@@ -861,7 +1156,29 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
       if (chunk != null && chunk.isNotEmpty) continue;
       if (engine.isFinished) {
         final leftover = engine.takeRemainingInput();
-        _input.pushback(leftover);
+        if (_header.isEncrypted) {
+          final pending = _pendingRawChunk;
+          if (pending == null || leftover.length > pending.length) {
+            throw ZipException(
+              'Invalid deflate data',
+              entryName: name,
+              offset: _header.dataOffset,
+            );
+          }
+          final consumedInPending = pending.length - leftover.length;
+          _input.pushback(Uint8List.sublistView(pending, consumedInPending));
+          _pendingRawChunk = null;
+          if (_header.trailerOverhead > 0) {
+            await _input.skip(
+              _header.trailerOverhead,
+              what: 'authentication tag',
+              entryName: name,
+              offset: _header.dataOffset,
+            );
+          }
+        } else {
+          _input.pushback(leftover);
+        }
         await _readDescriptor(verify: false);
         return;
       }
@@ -873,7 +1190,19 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
           continue;
         }
         _compressedFed += bytes.length;
-        _addEngineInput(bytes);
+        if (_header.isEncrypted) {
+          _pendingRawChunk = null;
+          final plain = Uint8List.fromList(bytes);
+          _header.decryptor!.decryptWithoutAuthentication(
+            plain,
+            0,
+            plain.length,
+          );
+          _pendingRawChunk = bytes;
+          _addEngineInput(plain);
+        } else {
+          _addEngineInput(bytes);
+        }
         continue;
       }
       if (!_inputFinished) {
@@ -891,8 +1220,10 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
 
   void _abandonWithoutDraining() {
     _active = false;
+    _pendingRawChunk = null;
     _engine?.close();
     _engine = null;
+    _header.decryptor?.dispose();
     _output.clear();
     if (!beginClose()) return;
   }
@@ -913,6 +1244,13 @@ final class _StreamHeader {
     required this.compressedSize,
     required this.uncompressedSize,
     required this.dataOffset,
+    required this.isEncrypted,
+    required this.isAes,
+    required this.verifyCrc,
+    required this.headerOverhead,
+    required this.trailerOverhead,
+    required this.ciphertextSize,
+    required this.decryptor,
   });
 
   final String name;
@@ -928,6 +1266,13 @@ final class _StreamHeader {
   final int? compressedSize;
   final int? uncompressedSize;
   final int dataOffset;
+  final bool isEncrypted;
+  final bool isAes;
+  final bool verifyCrc;
+  final int headerOverhead;
+  final int trailerOverhead;
+  final int? ciphertextSize;
+  final _ZipDecryptor? decryptor;
 }
 
 final class _StreamInput {

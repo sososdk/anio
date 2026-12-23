@@ -40,7 +40,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.6.0
+  anzip: ^3.7.0
 ```
 
 ## Quick start
@@ -188,6 +188,15 @@ try {
 }
 ```
 
+Pass `password` to `ZipStreamReader` to decrypt ZipCrypto and WinZip AES
+entries; unencrypted entries ignore it. Missing passwords, malformed encryption
+metadata, and passwords that fail the early ZipCrypto check byte or WinZip AES
+password verifier fail in `nextEntry()`. Those early checks are short, so a
+wrong password can pass them and fail later during decompression, CRC32, or AES
+HMAC verification while reading the entry. `ZipStreamEntry.isEncrypted` reports
+whether an entry is encrypted; for AES entries `compressionMethod` remains `99`
+and `compression` returns the effective Store/Deflate method from `0x9901`.
+
 - `nextEntry()` returns `null` at a clean EOF, a central-directory header, or
   an end-of-central-directory record. It skips an incompletely read entry;
   skipping does not verify CRC32 or sizes, but structural errors still fail.
@@ -196,7 +205,9 @@ try {
   consumes all currently available output and that completes the DEFLATE
   stream, the trailing descriptor is verified before the read returns; this
   may read additional source bytes and a failed check may leave already written
-  bytes in the sink.
+  bytes in the sink. Encrypted entries also verify AES HMAC tags at the end;
+  AE-1 and ZipCrypto verify CRC32, while AE-2 skips CRC32 and relies on HMAC.
+  Closing an entry early or skipping it skips final HMAC/CRC verification.
 - Local headers do not contain entry comments, external attributes, or
   symbolic-link metadata; these are not exposed. Use `ZipReader` when random
   access is available.
@@ -214,7 +225,7 @@ try {
   DEFLATE stream can be recovered; known-size entries continue to use the
   platform inflater.
 
-### Encrypted ZIP reads (ZipCrypto and WinZip AES)
+### Encrypted ZIP reads and writes (ZipCrypto and WinZip AES)
 
 Pass `password` to `ZipReader.openRead` or `ZipReader.readBytes` to decrypt
 ZipCrypto (traditional PKZIP encryption) and WinZip AES entries. AES supports
@@ -259,8 +270,28 @@ try {
   compression method.
 - Non-AES strong encryption (`flags` bit 6 on methods other than `99`), other AES
   versions/vendors/key strengths, and unsupported compression methods throw
-  `ZipException`. `ZipRewriter`, `updateZip`, and `ZipStreamReader` still do not
-  decrypt encrypted entries.
+  `ZipException`.
+
+To encrypt entries when writing, pass a `ZipEncryptionOptions` to each entry:
+
+```dart
+final writer = ZipWriter(sink);
+await writer.addBytes(
+  'secret.txt',
+  utf8.encode('secret'),
+  encryption: const ZipEncryptionOptions(password: 'my password'),
+); // WinZip AES-256 AE-2 by default
+await writer.addBytes('public.txt', utf8.encode('public')); // plaintext
+await writer.addDirectory('empty/'); // directories are never encrypted
+await writer.close();
+```
+
+`ZipEntryData.bytes` / `ZipEntryData.symlink` accept the same per-entry
+`encryption` option for `ZipEncoder`. `ZipEncryptionOptions` supports
+`zipCrypto`, `winZipAes128`, `winZipAes192`, and `winZipAes256`; WinZip AES is
+always written as AE-2 (zero CRC field, HMAC-SHA1 tag). Salts and ZipCrypto
+encryption headers use `Random.secure()`. User extra fields must not contain a
+ZIP64 (`0x0001`) record or, when encryption is enabled, an AES (`0x9901`) record.
 
 ## Streaming writes
 
@@ -278,7 +309,11 @@ await writer.close(); // writes central directory and EOCD, flushes sink
   the CRC and sizes.
 - `addSource` reads the source lazily, sets general purpose bit 3, and writes a
   data descriptor after the compressed data. The writer does not close the
-  source.
+  source. When encryption is used, the encryption header is written before the
+  encrypted data and an AES authentication tag precedes the data descriptor.
+- Pass `encryption: ZipEncryptionOptions(...)` to `addBytes`, `addSource`, or
+  `addSymlink` to encrypt individual entries; `addDirectory` entries are always
+  unencrypted.
 - `close()` writes the central directory and end records. It closes the
   underlying sink by default; pass `closeSink: false` to only flush it.
 - A failure after an entry has started being written makes the writer
@@ -308,9 +343,19 @@ archive to an `AsyncSink`:
 
 ```dart
 final reader = ZipReader.decodeBytes(oldBytes);
-final writer = ZipRewriter(reader, sink, comment: 'updated');
+final writer = ZipRewriter(
+  reader,
+  sink,
+  sourcePassword: 'old-password', // decrypt encrypted source entries
+  comment: 'updated',
+);
 await writer.copyAll(where: (entry) => entry.name != 'old.txt');
-await writer.addBytes('new.txt', utf8.encode('new content'));
+await writer.addBytes(
+  'new.txt',
+  utf8.encode('new content'),
+  encryption: const ZipEncryptionOptions(password: 'new-password'),
+);
+await writer.addBytes('public.txt', utf8.encode('public content'));
 await writer.addSymlink('link.txt', 'new.txt');
 await writer.close(); // finalizes the new archive; reader stays open
 await reader.close();
@@ -318,17 +363,21 @@ await reader.close();
 
 - `copyEntry` / `copyAll` stream each entry through `openRead` and recompress
   it; content is never buffered as a whole archive. Names, comments,
-  modification times, non-ZIP64 extra fields, external attributes, symlink
-  attributes, and compression methods are preserved (ZIP64 extra records are
-  stripped and regenerated by the writer).
+  modification times, non-ZIP64/non-AES extra fields, external attributes,
+  symlink attributes, and compression methods are preserved (ZIP64 and AES
+  `0x9901` extra records are stripped and regenerated by the writer).
+- Encrypted source entries are decrypted with `sourcePassword`; missing or
+  wrong passwords throw `ZipException`. Whether a copied or newly added entry
+  is encrypted is controlled by the `encryption` argument on that call;
+  omitting it writes plaintext. Directories are never encrypted.
 - `copyAll` keeps the first selected entry when the source archive contains
   duplicate names and skips later duplicates. Adding an entry whose name
   collides with an already written entry throws `ArgumentError` from the
   underlying writer.
-- Encrypted entries and unsupported compression methods cannot be rewritten
-  and throw `ZipException`; entries with no valid DOS time (`lastModified ==
-  null`) are written using the writer's default current time. Rewriting
-  re-encodes names/comments as UTF-8 and rebuilds flags/version fields.
+- Unsupported compression methods throw `ZipException`; entries with no valid
+  DOS time (`lastModified == null`) are written using the writer's default
+  current time. Rewriting re-encodes names/comments as UTF-8 and rebuilds
+  flags/version fields.
 - The source reader remains owned by the caller and is not closed by
   `ZipRewriter.close()`.
 
@@ -357,7 +406,9 @@ await writer.close();
 ```
 
 Extra fields must contain complete `(id, size, data)` records and must not use
-the ZIP64 (`0x0001`) record, which is generated automatically. Symbolic links
+the ZIP64 (`0x0001`) record, which is generated automatically. Encrypted entries
+must also not supply an AES (`0x9901`) record; the writer generates it from
+`ZipEncryptionOptions`. Symbolic links
 store their UTF-8 target as the entry content, use Store compression by
 default, and receive Unix attributes `0120777 << 16` unless
 `externalAttributes` overrides them. Custom external attributes are written
@@ -405,22 +456,24 @@ how readers classify the entry.
 
 ## Notes and limitations
 
-- This release does not support encrypted writing, multi-disk writing, or
-  in-place archive modification. `ZipReader.openParts` supports read-only
-  multi-disk input. `ZipStreamReader` supports sequential, non-seekable
-  local-header parsing but does not parse central directories and does not
-  decrypt encrypted entries.
+- This release does not support multi-disk writing or in-place archive
+  modification. `ZipReader.openParts` supports read-only multi-disk input.
+  `ZipStreamReader` supports sequential, non-seekable local-header parsing
+  (including decryption) but does not parse central directories.
   `ZipRewriter` rewrites an archive into a new sink instead of modifying bytes
-  in place; encrypted and unsupported entries cannot be rewritten.
+  in place; encrypted entries require `sourcePassword`, and unsupported
+  compression methods cannot be rewritten.
 - `ZipStreamReader` exposes only local-header metadata. It does not expose
   entry comments, external attributes, symbolic-link attributes, or the archive
-  comment. Store entries with data descriptors are unsupported. A descriptor
+  comment. Store entries with data descriptors are unsupported, including
+  encrypted Store entries with descriptors. A descriptor
   with no signature whose CRC32 equals the descriptor signature cannot be
   identified as unsigned.
 - Encrypted entries are visible in `entries` with `isEncrypted == true`.
   ZipCrypto and WinZip AES entries can be read with `openRead`/`readBytes` and
   `password`; non-AES strong encryption and unsupported AES parameters throw
-  `ZipException`. Multi-disk archives are rejected by
+  `ZipException`. AES writing always uses AE-2; directories are never encrypted.
+  Multi-disk archives are rejected by
   `ZipReader.open`/`decodeBytes` and are accepted only by
   `ZipReader.openParts` with valid disk fields.
 - Entry names, comments, and extra fields are preserved as stored. `anzip`
@@ -443,8 +496,9 @@ how readers classify the entry.
   be `1980..2107` when writing.
 - Extra fields supplied through `ZipEntryData.extra` or the `extra` parameter
   of `ZipWriter` methods must be valid `(id, size, data)` records and must not
-  contain a ZIP64 (`0x0001`) record. Unknown extra fields are preserved as raw
-  bytes on read.
+  contain a ZIP64 (`0x0001`) record; encrypted entries must also not contain an
+  AES (`0x9901`) record. Unknown extra fields are preserved as raw bytes on
+  read.
 - Custom `externalAttributes` are written as raw 32-bit values. The default
   Unix attributes are `0100644` for files, `040755` plus the DOS directory bit
   for directories, and `0120777` for symbolic links.

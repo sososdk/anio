@@ -20,6 +20,7 @@ const int _maxSafeInteger = 0x1FFFFFFFFFFFFF; // 2^53 - 1
 
 const int _versionDefault = 20;
 const int _versionZip64 = 45;
+const int _versionAes = 51;
 const int _versionMadeByUnix = 0x031E;
 
 const int _externalAttributesFile = 0x81A40000; // 0100644 << 16
@@ -212,10 +213,11 @@ Uint8List _encodeCentralHeader(_WrittenEntry entry) {
   final out = BytesBuilder(copy: false);
   _writeUint32(out, _signatureCentralHeader);
   _writeUint16(out, entry.versionMadeBy);
-  _writeUint16(
-    out,
-    zip64Offset || entry.zip64Sizes ? _versionZip64 : entry.versionNeeded,
-  );
+  final centralVersionNeeded =
+      (zip64Offset || entry.zip64Sizes) && entry.versionNeeded < _versionZip64
+      ? _versionZip64
+      : entry.versionNeeded;
+  _writeUint16(out, centralVersionNeeded);
   _writeUint16(out, entry.flags);
   _writeUint16(out, entry.method);
   _writeUint16(out, entry.dosDateTime & 0xFFFF);

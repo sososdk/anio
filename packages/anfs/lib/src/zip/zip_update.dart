@@ -23,6 +23,12 @@ part of '../../zip.dart';
 ///
 /// [zipPath] is resolved against the file system's current directory and must
 /// not be a root path. Multi-disk/split archives are not supported.
+///
+/// [sourcePassword] is used to decrypt encrypted source entries copied by
+/// [build]. It does not encrypt output: pass [ZipEncryptionOptions] to
+/// [ZipRewriter.copyEntry], [ZipRewriter.copyAll], or the `add*` methods inside
+/// [build] to encrypt individual output entries. When no output encryption is
+/// specified, encrypted source entries are written back as plaintext.
 Future<void> updateZip(
   FileSystem fileSystem,
   Path zipPath,
@@ -30,6 +36,7 @@ Future<void> updateZip(
   bool zip64 = false,
   int compressionLevel = 6,
   String? comment,
+  String? sourcePassword,
 }) async {
   final target = await fileSystem.canonicalize(zipPath);
   final parent = target.parent;
@@ -47,6 +54,7 @@ Future<void> updateZip(
     rewriter = ZipRewriter(
       reader,
       sink,
+      sourcePassword: sourcePassword,
       zip64: zip64,
       compressionLevel: compressionLevel,
       comment: comment ?? reader.comment,

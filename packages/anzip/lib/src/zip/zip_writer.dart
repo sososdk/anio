@@ -39,7 +39,10 @@ final class ZipWriter with CloseGuard {
   final OperationQueue _queue = OperationQueue();
   final List<_WrittenEntry> _entries = <_WrittenEntry>[];
   final Set<String> _names = <String>{};
+  Random? _random;
   int _offset = 0;
+
+  Random get _secureRandom => _random ??= Random.secure();
   Object? _failure;
   StackTrace? _failureStack;
   Future<void>? _closeFuture;
@@ -48,8 +51,9 @@ final class ZipWriter with CloseGuard {
   ///
   /// [extra] is written to both the local header and central directory; it
   /// must contain complete `(id, size, data)` records and must not contain a
-  /// ZIP64 (`0x0001`) record. [externalAttributes] overrides the default Unix
-  /// file attributes.
+  /// ZIP64 (`0x0001`) record. When [encryption] is provided, [extra] must also
+  /// not contain an AES (`0x9901`) record; the writer adds the required AES
+  /// metadata. [externalAttributes] overrides the default Unix file attributes.
   Future<void> addBytes(
     String name,
     List<int> bytes, {
@@ -59,6 +63,7 @@ final class ZipWriter with CloseGuard {
     String? comment,
     List<int>? extra,
     int? externalAttributes,
+    ZipEncryptionOptions? encryption,
   }) {
     checkOpen();
     if (name.endsWith('/')) {
@@ -73,9 +78,18 @@ final class ZipWriter with CloseGuard {
     final dosDateTime = _encodeDosDateTime(lastModified ?? DateTime.now());
     final data = Uint8List.fromList(bytes);
     final userExtra = _copyUserExtra(extra);
+    if (encryption != null) _validateEncryptionExtra(userExtra);
+    final encryptionOverhead = encryption == null
+        ? 0
+        : (encryption.encryption._isAes ? 28 : 12);
     _checkUserExtraLength(
       userExtra,
-      _zip64 || data.length >= _maxUint32 ? _zip64ExtraLength : 0,
+      _zip64 || data.length + encryptionOverhead >= _maxUint32
+          ? _zip64ExtraLength
+          : 0,
+      encryptionExtraLength: encryption != null && encryption.encryption._isAes
+          ? 11
+          : 0,
     );
     final attributes =
         _validateExternalAttributes(externalAttributes) ??
@@ -90,6 +104,7 @@ final class ZipWriter with CloseGuard {
         data: data,
         userExtra: userExtra,
         externalAttributes: attributes,
+        encryption: encryption,
       ),
     );
   }
@@ -101,8 +116,9 @@ final class ZipWriter with CloseGuard {
   ///
   /// [extra] is written to both the local header and central directory; it
   /// must contain complete `(id, size, data)` records and must not contain a
-  /// ZIP64 (`0x0001`) record. [externalAttributes] overrides the default Unix
-  /// file attributes.
+  /// ZIP64 (`0x0001`) record. When [encryption] is provided, [extra] must also
+  /// not contain an AES (`0x9901`) record. [externalAttributes] overrides the
+  /// default Unix file attributes.
   Future<void> addSource(
     String name,
     AsyncSource source, {
@@ -112,6 +128,7 @@ final class ZipWriter with CloseGuard {
     String? comment,
     List<int>? extra,
     int? externalAttributes,
+    ZipEncryptionOptions? encryption,
   }) {
     checkOpen();
     if (name.endsWith('/')) {
@@ -125,7 +142,14 @@ final class ZipWriter with CloseGuard {
     final encoded = _encodeEntryNameAndComment(name, comment);
     final dosDateTime = _encodeDosDateTime(lastModified ?? DateTime.now());
     final userExtra = _copyUserExtra(extra);
-    _checkUserExtraLength(userExtra, _zip64 ? _zip64ExtraLength : 0);
+    if (encryption != null) _validateEncryptionExtra(userExtra);
+    _checkUserExtraLength(
+      userExtra,
+      _zip64 ? _zip64ExtraLength : 0,
+      encryptionExtraLength: encryption != null && encryption.encryption._isAes
+          ? 11
+          : 0,
+    );
     final attributes =
         _validateExternalAttributes(externalAttributes) ??
         _externalAttributesFile;
@@ -139,6 +163,7 @@ final class ZipWriter with CloseGuard {
         source: source,
         userExtra: userExtra,
         externalAttributes: attributes,
+        encryption: encryption,
       ),
     );
   }
@@ -182,7 +207,8 @@ final class ZipWriter with CloseGuard {
   ///
   /// Symbolic links default to Store compression and Unix symlink attributes
   /// (`0120777 << 16`). [name] must not end with `/` and [target] must not be
-  /// empty. [extra] must not contain a ZIP64 (`0x0001`) record.
+  /// empty. [extra] must not contain a ZIP64 (`0x0001`) record, or an AES
+  /// (`0x9901`) record when [encryption] is provided.
   Future<void> addSymlink(
     String name,
     String target, {
@@ -192,6 +218,7 @@ final class ZipWriter with CloseGuard {
     String? comment,
     List<int>? extra,
     int? externalAttributes,
+    ZipEncryptionOptions? encryption,
   }) {
     checkOpen();
     if (name.endsWith('/')) {
@@ -209,9 +236,18 @@ final class ZipWriter with CloseGuard {
     final dosDateTime = _encodeDosDateTime(lastModified ?? DateTime.now());
     final data = Uint8List.fromList(utf8.encode(target));
     final userExtra = _copyUserExtra(extra);
+    if (encryption != null) _validateEncryptionExtra(userExtra);
+    final encryptionOverhead = encryption == null
+        ? 0
+        : (encryption.encryption._isAes ? 28 : 12);
     _checkUserExtraLength(
       userExtra,
-      _zip64 || data.length >= _maxUint32 ? _zip64ExtraLength : 0,
+      _zip64 || data.length + encryptionOverhead >= _maxUint32
+          ? _zip64ExtraLength
+          : 0,
+      encryptionExtraLength: encryption != null && encryption.encryption._isAes
+          ? 11
+          : 0,
     );
     final attributes =
         _validateExternalAttributes(externalAttributes) ??
@@ -226,6 +262,7 @@ final class ZipWriter with CloseGuard {
         data: data,
         userExtra: userExtra,
         externalAttributes: attributes,
+        encryption: encryption,
       ),
     );
   }
@@ -239,34 +276,53 @@ final class ZipWriter with CloseGuard {
     required Uint8List data,
     required Uint8List userExtra,
     required int externalAttributes,
+    ZipEncryptionOptions? encryption,
   }) async {
     _throwIfFailed();
     final compressed = _compressBytes(compression, level, data);
     final crc32 = Crc32.compute(data);
+    final encrypted = encryption == null
+        ? null
+        : _encryptKnownPayload(
+            compressed: compressed,
+            crc32: crc32,
+            compression: compression,
+            encryption: encryption,
+            random: _secureRandom,
+          );
+    final body = encrypted?.body ?? compressed;
+    final flags = encoded.flags | (encrypted == null ? 0 : _flagEncrypted);
+    final method = encrypted?.method ?? compression.method;
+    final crcField = encrypted?.crcField ?? crc32;
+    final entryExtra = encrypted == null || encrypted.extra.isEmpty
+        ? userExtra
+        : _concatBytes(<Uint8List>[encrypted.extra, userExtra]);
     final zip64Sizes =
-        _zip64 || data.length >= _maxUint32 || compressed.length >= _maxUint32;
-    final flags = encoded.flags;
-    final versionNeeded = zip64Sizes ? _versionZip64 : _versionDefault;
+        _zip64 || data.length >= _maxUint32 || body.length >= _maxUint32;
+    final versionNeeded =
+        encrypted != null && encrypted.versionNeeded == _versionAes
+        ? _versionAes
+        : (zip64Sizes ? _versionZip64 : _versionDefault);
     final zip64Extra = zip64Sizes
         ? _buildZip64Extra(
             uncompressedSize: data.length,
-            compressedSize: compressed.length,
+            compressedSize: body.length,
           )
         : Uint8List(0);
-    final extra = _concatBytes(<Uint8List>[zip64Extra, userExtra]);
+    final extra = _concatBytes(<Uint8List>[zip64Extra, entryExtra]);
     final localHeaderOffset = _offset;
     _checkCentralExtraLength(
-      userExtra,
+      entryExtra,
       zip64Sizes: zip64Sizes,
       localHeaderOffset: localHeaderOffset,
     );
     final header = _encodeLocalHeader(
       versionNeeded: versionNeeded,
       flags: flags,
-      method: compression.method,
+      method: method,
       dosDateTime: dosDateTime,
-      crc32: crc32,
-      compressedSize: zip64Sizes ? _maxUint32 : compressed.length,
+      crc32: crcField,
+      compressedSize: zip64Sizes ? _maxUint32 : body.length,
       uncompressedSize: zip64Sizes ? _maxUint32 : data.length,
       nameBytes: encoded.nameBytes,
       extra: extra,
@@ -274,7 +330,7 @@ final class ZipWriter with CloseGuard {
     _reserveName(name);
     try {
       await _writeBytes(header);
-      await _writeBytes(compressed);
+      await _writeBytes(body);
     } catch (error, stackTrace) {
       _recordFailure(error, stackTrace);
       rethrow;
@@ -283,12 +339,12 @@ final class ZipWriter with CloseGuard {
       _WrittenEntry(
         nameBytes: encoded.nameBytes,
         commentBytes: encoded.commentBytes,
-        userExtra: userExtra,
+        userExtra: entryExtra,
         flags: flags,
-        method: compression.method,
+        method: method,
         dosDateTime: dosDateTime,
-        crc32: crc32,
-        compressedSize: compressed.length,
+        crc32: crcField,
+        compressedSize: body.length,
         uncompressedSize: data.length,
         localHeaderOffset: localHeaderOffset,
         versionMadeBy: _versionMadeByUnix,
@@ -309,8 +365,22 @@ final class ZipWriter with CloseGuard {
     required AsyncSource source,
     required Uint8List userExtra,
     required int externalAttributes,
+    ZipEncryptionOptions? encryption,
   }) async {
     _throwIfFailed();
+    if (encryption != null) {
+      return _addSourceEncrypted(
+        name: name,
+        encoded: encoded,
+        dosDateTime: dosDateTime,
+        compression: compression,
+        level: level,
+        source: source,
+        userExtra: userExtra,
+        externalAttributes: externalAttributes,
+        encryption: encryption,
+      );
+    }
     final zip64Sizes = _zip64;
     final flags = encoded.flags | _flagDataDescriptor;
     final versionNeeded = zip64Sizes ? _versionZip64 : _versionDefault;
@@ -434,6 +504,173 @@ final class ZipWriter with CloseGuard {
     }
   }
 
+  Future<void> _addSourceEncrypted({
+    required String name,
+    required _EncodedName encoded,
+    required int dosDateTime,
+    required ZipCompression compression,
+    required int level,
+    required AsyncSource source,
+    required Uint8List userExtra,
+    required int externalAttributes,
+    required ZipEncryptionOptions encryption,
+  }) async {
+    _throwIfFailed();
+    final isAes = encryption.encryption._isAes;
+    final encryptionExtra = isAes
+        ? _buildAesExtra(
+            strength: encryption.encryption._aesStrength,
+            compressionMethod: compression.method,
+          )
+        : Uint8List(0);
+    final entryExtra = encryptionExtra.isEmpty
+        ? userExtra
+        : _concatBytes(<Uint8List>[encryptionExtra, userExtra]);
+    final zip64Sizes = _zip64;
+    final flags = encoded.flags | _flagDataDescriptor | _flagEncrypted;
+    final method = isAes ? 99 : compression.method;
+    final versionNeeded = isAes
+        ? _versionAes
+        : (zip64Sizes ? _versionZip64 : _versionDefault);
+    final zip64Extra = zip64Sizes
+        ? _buildZip64Extra(uncompressedSize: 0, compressedSize: 0)
+        : Uint8List(0);
+    final extra = _concatBytes(<Uint8List>[zip64Extra, entryExtra]);
+    final localHeaderOffset = _offset;
+    _checkCentralExtraLength(
+      entryExtra,
+      zip64Sizes: zip64Sizes,
+      localHeaderOffset: localHeaderOffset,
+    );
+    final header = _encodeLocalHeader(
+      versionNeeded: versionNeeded,
+      flags: flags,
+      method: method,
+      dosDateTime: dosDateTime,
+      crc32: 0,
+      compressedSize: zip64Sizes ? _maxUint32 : 0,
+      uncompressedSize: zip64Sizes ? _maxUint32 : 0,
+      nameBytes: encoded.nameBytes,
+      extra: extra,
+    );
+    _reserveName(name);
+    final encryptor = _createZipEncryptor(
+      encryption,
+      checkByte: (dosDateTime >>> 8) & 0xFF,
+      random: _secureRandom,
+    );
+    DeflateEngine? engine;
+    if (compression == ZipCompression.deflate) {
+      engine = createDefaultCompressionCodec().createDeflater(level);
+    }
+    final crc = Crc32();
+    final buffer = Buffer();
+    var compressedSize = encryptor.headerLength;
+    var uncompressedSize = 0;
+    try {
+      await _writeBytes(header);
+      await _writeBytes(encryptor.header);
+      while (true) {
+        final count = await source.read(buffer, 65536);
+        if (count == -1) break;
+        if (count == 0) throw StateError('Source returned 0 bytes');
+        final chunk = buffer.readByteArray();
+        crc.add(chunk);
+        uncompressedSize += chunk.length;
+        if (compression == ZipCompression.store) {
+          final encrypted = Uint8List.fromList(chunk);
+          encryptor.encrypt(encrypted, 0, encrypted.length);
+          await _writeBytes(encrypted);
+          compressedSize += encrypted.length;
+        } else {
+          engine!.addInput(chunk, 0, chunk.length);
+          while (true) {
+            final output = engine.pump();
+            if (output != null) {
+              if (output.isNotEmpty) {
+                final encrypted = Uint8List.fromList(output);
+                encryptor.encrypt(encrypted, 0, encrypted.length);
+                await _writeBytes(encrypted);
+                compressedSize += encrypted.length;
+              }
+              continue;
+            }
+            break;
+          }
+        }
+      }
+      if (engine != null) {
+        engine.finishInput();
+        while (true) {
+          final output = engine.pump();
+          if (output != null) {
+            if (output.isNotEmpty) {
+              final encrypted = Uint8List.fromList(output);
+              encryptor.encrypt(encrypted, 0, encrypted.length);
+              await _writeBytes(encrypted);
+              compressedSize += encrypted.length;
+            }
+            continue;
+          }
+          if (engine.isFinished) break;
+          throw ZipException('Deflate compressor stalled');
+        }
+      }
+      final tag = encryptor.finish();
+      if (tag.isNotEmpty) {
+        await _writeBytes(tag);
+        compressedSize += tag.length;
+      }
+      if (compressedSize > _maxSafeInteger ||
+          uncompressedSize > _maxSafeInteger) {
+        throw ZipException(
+          'Entry size exceeds the supported integer range',
+          entryName: name,
+        );
+      }
+      if (!zip64Sizes &&
+          (compressedSize >= _maxUint32 || uncompressedSize >= _maxUint32)) {
+        throw ZipException(
+          'Streamed entry exceeds the 32-bit ZIP limit; enable zip64',
+          entryName: name,
+        );
+      }
+      final crcField = isAes ? 0 : crc.value;
+      final descriptor = _encodeDataDescriptor(
+        crc32: crcField,
+        compressedSize: compressedSize,
+        uncompressedSize: uncompressedSize,
+        zip64: zip64Sizes,
+      );
+      await _writeBytes(descriptor);
+      _entries.add(
+        _WrittenEntry(
+          nameBytes: encoded.nameBytes,
+          commentBytes: encoded.commentBytes,
+          userExtra: entryExtra,
+          flags: flags,
+          method: method,
+          dosDateTime: dosDateTime,
+          crc32: crcField,
+          compressedSize: compressedSize,
+          uncompressedSize: uncompressedSize,
+          localHeaderOffset: localHeaderOffset,
+          versionMadeBy: _versionMadeByUnix,
+          versionNeeded: versionNeeded,
+          externalAttributes: externalAttributes,
+          internalAttributes: 0,
+          zip64Sizes: zip64Sizes,
+        ),
+      );
+    } catch (error, stackTrace) {
+      _recordFailure(error, stackTrace);
+      rethrow;
+    } finally {
+      engine?.close();
+      encryptor.dispose();
+    }
+  }
+
   Future<void> _addDirectory(
     String name, {
     required _EncodedName encoded,
@@ -508,8 +745,13 @@ final class ZipWriter with CloseGuard {
 
   static const int _zip64ExtraLength = 20;
 
-  static void _checkUserExtraLength(Uint8List userExtra, int zip64ExtraLength) {
-    if (userExtra.length + zip64ExtraLength > _maxUint16) {
+  static void _checkUserExtraLength(
+    Uint8List userExtra,
+    int zip64ExtraLength, {
+    int encryptionExtraLength = 0,
+  }) {
+    if (userExtra.length + zip64ExtraLength + encryptionExtraLength >
+        _maxUint16) {
       throw ZipException('Local extra field exceeds 65535 bytes');
     }
   }

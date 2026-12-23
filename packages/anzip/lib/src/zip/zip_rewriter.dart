@@ -6,6 +6,9 @@ part of '../../anzip.dart';
 /// new entries added through the writer methods. Copied entries are streamed
 /// and recompressed, preserving names, comments, modification times, extra
 /// fields, external attributes, symlink attributes, and compression method.
+/// Encrypted source entries are decrypted with [sourcePassword] when copied.
+/// Each copied or added entry can be encrypted with its own
+/// [ZipEncryptionOptions]; omitting encryption writes plaintext.
 ///
 /// The source reader remains owned by the caller and is not closed by
 /// [close]. Entries are read from the reader while the rewrite is in progress,
@@ -13,16 +16,21 @@ part of '../../anzip.dart';
 final class ZipRewriter {
   /// Creates a rewriter that reads from [reader] and writes to [sink].
   ///
-  /// [zip64], [closeSink], [compressionLevel], and [comment] configure the
-  /// underlying [ZipWriter]. The archive comment is taken from [comment].
+  /// [sourcePassword] decrypts encrypted entries copied from [reader]. It is
+  /// ignored for unencrypted entries. [zip64], [closeSink],
+  /// [compressionLevel], and [comment] configure the underlying [ZipWriter].
+  /// The archive comment is taken from [comment].
   ZipRewriter(
     ZipReader reader,
     AsyncSink sink, {
+    String? sourcePassword,
     bool zip64 = false,
     bool closeSink = true,
     int compressionLevel = 6,
     String? comment,
   }) : _reader = reader,
+       // ignore: prefer_initializing_formals
+       _sourcePassword = sourcePassword,
        _writer = ZipWriter(
          sink,
          zip64: zip64,
@@ -32,6 +40,7 @@ final class ZipRewriter {
        );
 
   final ZipReader _reader;
+  final String? _sourcePassword;
   final ZipWriter _writer;
 
   /// Whether this rewriter has been closed.
@@ -39,13 +48,15 @@ final class ZipRewriter {
 
   /// Copies [entry] from the source reader into the rewritten archive.
   ///
-  /// Directories are copied as directory entries. Files and symbolic links are
-  /// streamed from [ZipReader.openRead] and written with
+  /// Directories are copied as directory entries and are never encrypted.
+  /// Files and symbolic links are streamed from [ZipReader.openRead] using
+  /// [sourcePassword] for encrypted source entries and written with
   /// [ZipWriter.addSource]; the source is closed before this method returns.
-  /// The entry's comment, modification time, extra fields (excluding ZIP64
-  /// records, which are regenerated), external attributes, and compression
-  /// method are preserved. [name] overrides the stored name, and [compression]
-  /// overrides the compression method for file and symlink entries.
+  /// The entry's comment, modification time, user extra fields (ZIP64 and AES
+  /// `0x9901` records are stripped and regenerated as needed), external
+  /// attributes, and compression method are preserved. [name] overrides the
+  /// stored name, [compression] overrides the compression method for file and
+  /// symlink entries, and [encryption] encrypts this entry when provided.
   ///
   /// Directory entries are written as Store entries. A directory whose stored
   /// name ends with `/` uses [ZipWriter.addDirectory]; a directory identified
@@ -53,22 +64,17 @@ final class ZipRewriter {
   /// so its name and attributes are preserved. Overriding [name] on a
   /// directory can change how readers classify it.
   ///
-  /// Throws [ZipException] for encrypted entries or unsupported compression
-  /// methods, and [ArgumentError] when [entry] belongs to a different reader.
+  /// Throws [ZipException] for missing/wrong source passwords or unsupported
+  /// compression methods, and [ArgumentError] when [entry] belongs to a
+  /// different reader.
   Future<void> copyEntry(
     ZipEntry entry, {
     String? name,
     ZipCompression? compression,
+    ZipEncryptionOptions? encryption,
   }) async {
     _checkOpen();
     _reader._checkEntryOwner(entry);
-    if (entry.isEncrypted) {
-      throw ZipException(
-        'Encrypted entries cannot be rewritten',
-        entryName: entry.name,
-        offset: entry.localHeaderOffset,
-      );
-    }
     final originalCompression = entry.compression;
     if (originalCompression == null) {
       throw ZipException(
@@ -78,7 +84,7 @@ final class ZipRewriter {
       );
     }
     final targetName = name ?? entry.name;
-    final userExtra = _stripZip64Extra(entry.extra);
+    final userExtra = _stripManagedExtra(entry.extra);
     if (entry.isDirectory) {
       if (targetName.endsWith('/')) {
         await _writer.addDirectory(
@@ -102,7 +108,7 @@ final class ZipRewriter {
       return;
     }
     final effectiveCompression = compression ?? originalCompression;
-    final source = await _reader.openRead(entry);
+    final source = await _reader.openRead(entry, password: _sourcePassword);
     Object? error;
     StackTrace? stackTrace;
     try {
@@ -114,6 +120,7 @@ final class ZipRewriter {
         comment: entry.comment,
         extra: userExtra,
         externalAttributes: entry.externalAttributes,
+        encryption: encryption,
       );
     } catch (caught, caughtStack) {
       error = caught;
@@ -135,15 +142,20 @@ final class ZipRewriter {
   /// Copies entries from the source reader in central-directory order.
   ///
   /// When [where] is provided, only entries for which it returns `true` are
-  /// copied. Duplicate entry names in the source archive keep the first
-  /// matching entry and skip later duplicates.
-  Future<void> copyAll({bool Function(ZipEntry entry)? where}) async {
+  /// copied. When [encryption] is provided, copied file and symlink entries
+  /// are encrypted with it; directories are never encrypted. Duplicate entry
+  /// names in the source archive keep the first matching entry and skip later
+  /// duplicates.
+  Future<void> copyAll({
+    bool Function(ZipEntry entry)? where,
+    ZipEncryptionOptions? encryption,
+  }) async {
     _checkOpen();
     final copiedNames = <String>{};
     for (final entry in _reader.entries) {
       if (where != null && !where(entry)) continue;
       if (!copiedNames.add(entry.name)) continue;
-      await copyEntry(entry);
+      await copyEntry(entry, encryption: encryption);
     }
   }
 
@@ -159,6 +171,7 @@ final class ZipRewriter {
     String? comment,
     List<int>? extra,
     int? externalAttributes,
+    ZipEncryptionOptions? encryption,
   }) => _writer.addBytes(
     name,
     bytes,
@@ -168,6 +181,7 @@ final class ZipRewriter {
     comment: comment,
     extra: extra,
     externalAttributes: externalAttributes,
+    encryption: encryption,
   );
 
   /// Adds a file entry read from [source] to the rewritten archive.
@@ -183,6 +197,7 @@ final class ZipRewriter {
     String? comment,
     List<int>? extra,
     int? externalAttributes,
+    ZipEncryptionOptions? encryption,
   }) => _writer.addSource(
     name,
     source,
@@ -192,6 +207,7 @@ final class ZipRewriter {
     comment: comment,
     extra: extra,
     externalAttributes: externalAttributes,
+    encryption: encryption,
   );
 
   /// Adds an empty directory entry to the rewritten archive.
@@ -223,6 +239,7 @@ final class ZipRewriter {
     String? comment,
     List<int>? extra,
     int? externalAttributes,
+    ZipEncryptionOptions? encryption,
   }) => _writer.addSymlink(
     name,
     target,
@@ -232,6 +249,7 @@ final class ZipRewriter {
     comment: comment,
     extra: extra,
     externalAttributes: externalAttributes,
+    encryption: encryption,
   );
 
   /// Finalizes the rewritten archive.
@@ -246,7 +264,7 @@ final class ZipRewriter {
   }
 }
 
-Uint8List _stripZip64Extra(Uint8List extra) {
+Uint8List _stripManagedExtra(Uint8List extra) {
   if (extra.isEmpty) return Uint8List(0);
   final output = BytesBuilder(copy: false);
   var offset = 0;
@@ -260,7 +278,7 @@ Uint8List _stripZip64Extra(Uint8List extra) {
     if (end > extra.length) {
       throw ZipException('Extra field exceeds the extra buffer');
     }
-    if (id != _zip64ExtraId) {
+    if (id != _zip64ExtraId && id != _zipAesExtraId) {
       output.add(Uint8List.fromList(Uint8List.sublistView(extra, offset, end)));
     }
     offset = end;

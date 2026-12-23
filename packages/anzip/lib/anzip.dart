@@ -2,12 +2,14 @@
 ///
 /// Supports Store and Deflate compression, ZIP64, UTF-8 and CP437 names,
 /// random-access entry reads (including multi-disk parts and ZipCrypto / WinZip
-/// AES decryption), sequential non-seekable stream reads, streaming writes and
-/// rewrites, and CRC32 verification.
+/// AES decryption), sequential non-seekable stream reads (including decryption),
+/// streaming writes and rewrites (including per-entry ZipCrypto / WinZip AES
+/// encryption), and CRC32 verification.
 library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:anio/anio.dart';

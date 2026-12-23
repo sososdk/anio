@@ -53,7 +53,7 @@ runtime when a capability is optional.
 
 ```yaml
 dependencies:
-  anfs: ^0.5.0
+  anfs: ^0.6.0
 ```
 
 ## Quick start
@@ -159,7 +159,9 @@ Future<void> main() async {
   `supportsRandomAccess` is false (for example OPFS), each ZIP part is read into
   memory as a fallback (for multi-part archives this uses memory proportional
   to the whole archive).
-- Writing ZIP files uses `ZipWriter` from `anzip` with an `anfs` sink:
+- Writing ZIP files uses `ZipWriter` from `anzip` with an `anfs` sink;
+  pass `encryption: ZipEncryptionOptions(...)` to individual `addBytes` /
+  `addSource` / `addSymlink` calls to encrypt those entries:
 
 ```dart
 import 'package:anfs/anfs.dart';
@@ -194,9 +196,39 @@ await updateZip(fs, zipPath, (rewriter) async {
 }, comment: 'updated');
 ```
 
+To update an encrypted archive, pass `sourcePassword` to decrypt copied source
+entries and pass `ZipEncryptionOptions` per entry to encrypt output:
+
+```dart
+const target = ZipEncryptionOptions(
+  password: 'new-password',
+  encryption: ZipEncryption.winZipAes256,
+);
+
+await updateZip(
+  fs,
+  zipPath,
+  (rewriter) async {
+    await rewriter.copyAll(encryption: target);
+    await rewriter.addBytes(
+      'secret.txt',
+      utf8.encode('secret'),
+      encryption: target,
+    );
+    await rewriter.addBytes('public.txt', utf8.encode('public'));
+  },
+  sourcePassword: 'old-password',
+);
+```
+
 - `ZipRewriter` streams entries from the source archive and recompresses them;
-  copied entries keep comments, modification times, non-ZIP64 extra fields,
-  external attributes, symlink attributes, and compression methods.
+  copied entries keep comments, modification times, user extra fields (ZIP64
+  and AES `0x9901` records are stripped and regenerated), external attributes,
+  symlink attributes, and compression methods.
+- `sourcePassword` is used only to decrypt encrypted source entries. Whether an
+  output entry is encrypted is controlled by the `encryption` argument on
+  `copyEntry`, `copyAll`, or the `add*` methods; omitting it writes plaintext.
+  Directories are never encrypted.
 - `comment` replaces the archive comment; omit it to preserve the original
   comment, or pass an empty string to clear it.
 - If opening, building, finalizing, or closing the reader fails, the original
