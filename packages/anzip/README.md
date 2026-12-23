@@ -1,0 +1,209 @@
+# anzip
+
+A pure Dart ZIP archive reader and writer integrated with
+[`anio`](https://pub.dev/packages/anio). It implements the ZIP container,
+CRC32, and raw DEFLATE compression without depending on `archive` or other
+archive libraries.
+
+## Features
+
+- **`ZipReader`** — parse an archive from a `ZipRandomAccess` input or from an
+  in-memory byte buffer with `ZipReader.decodeBytes`.
+- **`ZipEntrySource`** — stream decompressed bytes for one entry without
+  loading the whole entry into memory. The source verifies the CRC32 checksum
+  and declared uncompressed size once the entry is fully read.
+- **`ZipWriter`** — write entries to an `anio` `AsyncSink` in streaming
+  fashion. Known-size entries use a normal header; `addSource` entries use a
+  data descriptor (general purpose bit 3).
+- **`ZipEncoder`** — create a ZIP archive synchronously from in-memory
+  `ZipEntryData` values.
+- **Compression** — Store (method 0) and Deflate (method 8).
+- **ZIP64** — read and write ZIP64 end-of-central-directory records, locators,
+  and ZIP64 extra fields.
+- **Names and metadata** — UTF-8 names (bit 11), CP437 decoding for archives
+  without the UTF-8 flag, DOS date/time, entry comments, archive comments,
+  directory entries, and Unix symlink/directory attributes.
+- **Platforms** — Dart VM, Flutter, and the web (dart2js and dart2wasm). On the
+  VM, Deflate/Inflate use `dart:io`'s `RawZLibFilter` via conditional imports;
+  on the web they use the pure Dart implementation included in this package.
+
+## Installation
+
+```yaml
+dependencies:
+  anzip: ^3.0.0
+```
+
+## Quick start
+
+```dart
+import 'dart:convert';
+
+import 'package:anzip/anzip.dart';
+
+Future<void> main() async {
+  // Create a ZIP in memory.
+  final bytes = ZipEncoder(comment: 'example').encodeBytes([
+    ZipEntryData.bytes('hello.txt', utf8.encode('Hello, anzip!\n')),
+    ZipEntryData.directory('empty/'),
+  ]);
+
+  // Parse and read it.
+  final reader = ZipReader.decodeBytes(bytes);
+  for (final entry in reader.entries) {
+    if (entry.isDirectory) {
+      print('${entry.name} (directory)');
+      continue;
+    }
+    final content = await reader.readBytes(entry);
+    print('${entry.name}: ${content.length} bytes, '
+        '${entry.compression?.name}, crc=0x${entry.crc32.toRadixString(16)}');
+  }
+  await reader.close();
+}
+```
+
+## Streaming reads
+
+```dart
+final reader = await ZipReader.open(ZipRandomAccess.fromBytes(archiveBytes));
+final entry = reader.entry('large.bin')!;
+final source = (await reader.openRead(entry)).buffer();
+try {
+  final bytes = await source.readByteArray();
+  print('read ${bytes.length} bytes');
+} finally {
+  await source.close();
+}
+await reader.close();
+```
+
+`ZipReader.open` requires random access because the ZIP central directory is
+located at the end of the archive. `ZipEntrySource` streams decompressed data
+of a single entry; the rest of the archive stays on disk or in the backing
+input.
+
+## Streaming writes
+
+```dart
+// A caller-supplied anio AsyncSink; for example an anfs sink or a
+// StreamController sink adapted with StreamSinkExtensions.asSink().
+final writer = ZipWriter(sink, closeSink: false);
+await writer.addBytes('notes.txt', utf8.encode('hello'));
+await writer.addSource('data.bin', source); // data descriptor (bit 3)
+await writer.addDirectory('empty');
+await writer.close(); // writes central directory and EOCD, flushes sink
+```
+
+- `addBytes` compresses known data before writing, so the local header contains
+  the CRC and sizes.
+- `addSource` reads the source lazily, sets general purpose bit 3, and writes a
+  data descriptor after the compressed data. The writer does not close the
+  source.
+- `close()` writes the central directory and end records. It closes the
+  underlying sink by default; pass `closeSink: false` to only flush it.
+- A failure after an entry has started being written makes the writer
+  unusable. `close()` does not finalize a broken archive; it closes the sink
+  when configured and completes with the original error.
+
+## ZIP64
+
+`Zip64` is enabled by passing `zip64: true` to the `ZipWriter` or
+`ZipEncoder` constructor. In forced mode every entry uses ZIP64 local/central
+fields and the archive uses ZIP64 EOCD records.
+
+Without the flag, known-size entries and the archive end records automatically
+use ZIP64 when a value reaches the 32-bit sentinel. Streamed `addSource`
+entries cannot know their final size before writing the local header; if they
+would exceed the 32-bit limit, enable `zip64: true` (their local header and
+data descriptor then use 64-bit fields).
+
+ZIP64 values are supported up to `2^53 - 1` so behavior is identical on the
+VM and on JavaScript/WebAssembly targets. Larger values are rejected with
+`ZipException`.
+
+## Compression and platform notes
+
+- On the VM, `ZipReader`/`ZipWriter`/`ZipEncoder` use `dart:io`'s
+  `RawZLibFilter` for raw Deflate compression and decompression.
+- On the web, the pure Dart inflater supports stored, fixed-Huffman, and
+  dynamic-Huffman DEFLATE blocks. The pure Dart deflater emits stored blocks
+  or fixed-Huffman blocks with LZ77 matching (it does not build dynamic Huffman
+  trees), so compressed output on the web can be larger than zlib output.
+- Compression levels `0` to `9` are accepted. Level `0` stores blocks without
+  compression; higher levels increase the LZ77 hash-chain search depth. The
+  layout of pure Dart output is valid DEFLATE and interoperates with zlib and
+  standard ZIP tools.
+- The pure Dart inflater rejects malformed Huffman trees, invalid distances,
+  truncated streams, and invalid block types with a `FormatException`, which
+  the ZIP layer converts to a `ZipException`.
+
+## Errors and verification
+
+- `ZipException` signals invalid ZIP structures, unsupported compression
+  methods, encrypted entries, multi-disk archives, CRC32 mismatches, and size
+  mismatches.
+- `StateError` signals closed readers/sources/writers, a failed writer, or a
+  source in an error state. Invalid arguments throw `ArgumentError` or
+  `RangeError`.
+- Reading an entry to its end verifies both its uncompressed size and CRC32.
+  Early `ZipEntrySource.close()` skips the remaining compressed data and
+  therefore skips verification.
+- Output produced by an inflater is rejected immediately if it would exceed
+  the entry's declared uncompressed size, guarding against oversized streams.
+  `ZipReader.readBytes` still allocates the full uncompressed entry; prefer
+  streaming `openRead` for large entries.
+
+## Notes and limitations
+
+- This release does not support encrypted entries, split/multi-disk archives,
+  in-place add/remove/comment modification, non-seekable sequential parsing,
+  or writing symbolic links.
+- Encrypted entries are visible in `entries` with `isEncrypted == true`, but
+  `openRead`/`readBytes` throw `ZipException`. Multi-disk archives are
+  rejected at parse time.
+- Entry names, comments, and extra fields are preserved as stored. `anzip`
+  does not sanitize paths (`..`, absolute paths, drive letters) or extract
+  files; callers that extract archives must validate entry names against
+  path traversal.
+- Entry names and comments that are entirely ASCII are encoded without the
+  UTF-8 flag; if either contains non-ASCII characters, both are encoded as
+  UTF-8 with bit 11 set. CP437 is used only when reading names/comments
+  without bit 11. Invalid UTF-8 in bit-11 names throws `ZipException`.
+- The archive comment has no encoding flag: it is decoded as UTF-8 when the
+  bytes are valid UTF-8, and as CP437 otherwise; `ZipWriter`/`ZipEncoder` write
+  archive comments as UTF-8.
+- File entries (as opposed to directories) must not have names ending with
+  `/`; such names are rejected when writing.
+- `ZipReader.decodeBytes` retains the supplied `Uint8List` without copying;
+  callers must not modify it while the reader is in use.
+- DOS timestamps have two-second precision and no time zone. The `DateTime`
+  fields are used as local wall-clock values without conversion; years must
+  be `1980..2107` when writing.
+- Extra fields supplied through `ZipEntryData.extra` must be valid
+  `(id, size, data)` records and must not contain a ZIP64 (`0x0001`) record.
+  Unknown extra fields are preserved as raw bytes on read.
+- `ZipReader.open` reads the central directory into memory. Entry data is
+  streamed only while reading an entry.
+
+## Development
+
+Run from the package directory:
+
+```bash
+dart format lib test example
+dart analyze --fatal-infos --fatal-warnings
+dart test
+```
+
+Cross-platform tests (pure Dart codec and ZIP layers):
+
+```bash
+dart test -p node -c dart2js
+dart test -p node -c dart2wasm
+dart test -p chrome -c dart2js
+dart test -p chrome -c dart2wasm
+```
+
+The `zlib_interop_test.dart` suite is marked `@TestOn('vm')` and is skipped
+on browser and Node.js platforms.

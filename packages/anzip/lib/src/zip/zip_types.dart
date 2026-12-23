@@ -1,0 +1,207 @@
+part of '../../anzip.dart';
+
+/// Compression methods supported by `anzip`.
+enum ZipCompression {
+  /// No compression (method 0).
+  store(0),
+
+  /// Raw DEFLATE compression (method 8).
+  deflate(8);
+
+  const ZipCompression(this.method);
+
+  /// The numeric ZIP compression method.
+  final int method;
+
+  /// Returns the compression for [method], or `null` when unsupported.
+  static ZipCompression? fromMethod(int method) {
+    return switch (method) {
+      0 => ZipCompression.store,
+      8 => ZipCompression.deflate,
+      _ => null,
+    };
+  }
+}
+
+/// An error raised while reading or writing a ZIP archive.
+final class ZipException implements Exception {
+  /// Creates a ZIP error with [message] and optional context.
+  ZipException(this.message, {this.entryName, this.offset, this.cause});
+
+  /// Human-readable description of the failure.
+  final String message;
+
+  /// Name of the affected entry, when known.
+  final String? entryName;
+
+  /// Byte offset in the archive associated with the failure, when known.
+  final int? offset;
+
+  /// Underlying error, when this exception wraps another failure.
+  final Object? cause;
+
+  @override
+  String toString() {
+    final buffer = StringBuffer('ZipException: $message');
+    if (entryName != null) buffer.write(' (entry: $entryName)');
+    if (offset != null) buffer.write(' (offset: $offset)');
+    if (cause != null) buffer.write(' (cause: $cause)');
+    return buffer.toString();
+  }
+}
+
+/// Metadata of a file or directory stored in a ZIP archive.
+final class ZipEntry {
+  ZipEntry._({
+    required this.name,
+    required this.isDirectory,
+    required this.isSymlink,
+    required this.isEncrypted,
+    required this.compressionMethod,
+    required this.compression,
+    required this.crc32,
+    required this.compressedSize,
+    required this.uncompressedSize,
+    required this.localHeaderOffset,
+    required this.flags,
+    required this.versionMadeBy,
+    required this.versionNeeded,
+    required this.externalAttributes,
+    required this.internalAttributes,
+    required this.lastModified,
+    required this.comment,
+    required this.extra,
+    required this.isZip64,
+    required this._rawNameBytes,
+    required this._owner,
+  });
+
+  /// Entry name as stored in the archive.
+  final String name;
+
+  /// Whether this entry is a directory.
+  final bool isDirectory;
+
+  /// Whether this entry is marked as a symbolic link in its Unix mode bits.
+  final bool isSymlink;
+
+  /// Whether this entry is encrypted.
+  ///
+  /// Reading encrypted entries is not supported; [ZipReader.openRead] throws a
+  /// [ZipException] for them.
+  final bool isEncrypted;
+
+  /// Numeric compression method from the central directory.
+  final int compressionMethod;
+
+  /// Parsed compression method, or `null` when unsupported.
+  final ZipCompression? compression;
+
+  /// Uncompressed CRC-32 checksum as an unsigned 32-bit integer.
+  final int crc32;
+
+  /// Compressed size in bytes.
+  final int compressedSize;
+
+  /// Uncompressed size in bytes.
+  final int uncompressedSize;
+
+  /// Offset of the local file header in the archive.
+  final int localHeaderOffset;
+
+  /// General purpose bit flags.
+  final int flags;
+
+  /// Version-made-by field.
+  final int versionMadeBy;
+
+  /// Version-needed field.
+  final int versionNeeded;
+
+  /// External file attributes.
+  final int externalAttributes;
+
+  /// Internal file attributes.
+  final int internalAttributes;
+
+  /// Modification time decoded from the DOS date and time fields, or `null`
+  /// when the fields are zero or invalid.
+  final DateTime? lastModified;
+
+  /// Entry comment, or `null` when the entry has no comment.
+  final String? comment;
+
+  /// Raw extra-field bytes from the central directory.
+  final Uint8List extra;
+
+  /// Whether the entry used ZIP64 fields for its sizes or offset.
+  final bool isZip64;
+
+  final Uint8List _rawNameBytes;
+  final Object _owner;
+}
+
+/// In-memory entry description used with [ZipEncoder].
+final class ZipEntryData {
+  /// Creates a file entry with [bytes] as its uncompressed content.
+  ZipEntryData.bytes(
+    this.name,
+    List<int> bytes, {
+    this.compression = ZipCompression.deflate,
+    this.compressionLevel = 6,
+    DateTime? lastModified,
+    this.comment,
+    List<int>? extra,
+  }) : data = Uint8List.fromList(bytes),
+       extra = extra == null ? Uint8List(0) : Uint8List.fromList(extra),
+       lastModified = lastModified ?? DateTime.now(),
+       isDirectory = false {
+    if (name.endsWith('/')) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'file entry name must not end with "/"',
+      );
+    }
+  }
+
+  /// Creates an empty directory entry.
+  ///
+  /// The stored name always ends with `/`. Directories use Store compression.
+  ZipEntryData.directory(
+    String name, {
+    DateTime? lastModified,
+    this.comment,
+    List<int>? extra,
+  }) : name = name.endsWith('/') ? name : '$name/',
+       data = Uint8List(0),
+       extra = extra == null ? Uint8List(0) : Uint8List.fromList(extra),
+       lastModified = lastModified ?? DateTime.now(),
+       compression = ZipCompression.store,
+       compressionLevel = 0,
+       isDirectory = true;
+
+  /// Entry name stored in the archive.
+  final String name;
+
+  /// Uncompressed content bytes; empty for directories.
+  final Uint8List data;
+
+  /// Compression method to use when encoding.
+  final ZipCompression compression;
+
+  /// Compression level (`0` to `9`) used with [ZipCompression.deflate].
+  final int compressionLevel;
+
+  /// Modification time written to the DOS date and time fields.
+  final DateTime lastModified;
+
+  /// Optional entry comment.
+  final String? comment;
+
+  /// Optional extra-field bytes.
+  final Uint8List extra;
+
+  /// Whether this entry is a directory.
+  final bool isDirectory;
+}
