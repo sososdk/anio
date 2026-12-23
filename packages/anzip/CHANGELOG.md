@@ -1,3 +1,11 @@
+## 3.4.0
+
+- Added `ZipStreamReader` and `ZipStreamEntry` for sequential parsing of ZIP data from a non-seekable `AsyncSource`, without requiring a central directory.
+- Streamed entries decompress incrementally and verify CRC32 and sizes; Deflate entries support optional data descriptors (with and without the optional signature), including ZIP64 descriptors.
+- Store entries with data descriptors, encrypted entries, and unsupported compression methods are rejected with `ZipException`.
+- Added remaining-input extraction to the pure Dart inflater so descriptor entries can locate the bytes after the DEFLATE stream; descriptor parsing always uses the pure Dart inflater.
+- Added cross-platform `zip_stream_reader_test.dart`, internal inflater remaining-input tests, and Python `zipfile` sequential interop coverage.
+
 ## 3.3.0
 
 - Added `ZipRewriter` for streaming archive rewrites: `copyAll` / `copyEntry` copy entries while preserving comments, modification times, extra fields, external attributes, symlink attributes, and compression methods, and `addBytes` / `addSource` / `addDirectory` / `addSymlink` add new entries (duplicate names throw `ArgumentError`).

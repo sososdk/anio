@@ -175,6 +175,28 @@ final class BitReader {
     return _queue.readByte();
   }
 
+  /// Returns every unread complete byte and clears the reader.
+  ///
+  /// Remaining bits in the current byte are discarded first; whole bytes
+  /// already buffered by [ensureBits] are included. The reader must not have a
+  /// live [mark].
+  Uint8List takeRemainingBytes() {
+    alignToByte();
+    final output = BytesBuilder(copy: false);
+    while (_bitCount >= 8) {
+      output.addByte(_bitBuffer & 0xFF);
+      _bitBuffer >>>= 8;
+      _bitCount -= 8;
+    }
+    while (true) {
+      final byte = _queue.readByte();
+      if (byte == null) break;
+      output.addByte(byte);
+    }
+    clear();
+    return output.takeBytes();
+  }
+
   /// Saves the current reader state.
   BitReaderMark mark() => BitReaderMark(_queue.mark(), _bitBuffer, _bitCount);
 

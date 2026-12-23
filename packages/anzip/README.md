@@ -9,6 +9,8 @@ archive libraries.
 
 - **`ZipReader`** — parse an archive from a `ZipRandomAccess` input or from an
   in-memory byte buffer with `ZipReader.decodeBytes`.
+- **`ZipStreamReader`** — sequentially parse a ZIP stream without random
+  access, streaming each entry while it is read.
 - **`ZipEntrySource`** — stream decompressed bytes for one entry without
   loading the whole entry into memory. The source verifies the CRC32 checksum
   and declared uncompressed size once the entry is fully read.
@@ -36,7 +38,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.3.0
+  anzip: ^3.4.0
 ```
 
 ## Quick start
@@ -116,6 +118,52 @@ positioned reads on the `RandomAccessFile`; the returned input owns the file
 handle and closes it when `close()` is called. `package:anzip/io.dart` imports
 `dart:io` and must not be imported from web code. For cross-platform file
 access, use `package:anfs/zip.dart` instead.
+
+### Sequential non-seekable streams
+
+`ZipStreamReader` parses local file headers in order and streams each entry
+without locating the central directory. It works with HTTP responses, pipes,
+and any `AsyncSource`:
+
+```dart
+final reader = ZipStreamReader(source); // closeInput defaults to true
+try {
+  while (true) {
+    final entry = await reader.nextEntry();
+    if (entry == null) break;
+    final data = await entry.buffer().readByteArray();
+    print('${entry.name}: ${data.length}');
+  }
+} finally {
+  await reader.close();
+}
+```
+
+- `nextEntry()` returns `null` at a clean EOF, a central-directory header, or
+  an end-of-central-directory record. It skips an incompletely read entry;
+  skipping does not verify CRC32 or sizes, but structural errors still fail.
+- `ZipStreamEntry` implements `AsyncSource`. Reading to the end verifies the
+  entry's CRC32 and uncompressed size. For data descriptor entries, if a read
+  consumes all currently available output and that completes the DEFLATE
+  stream, the trailing descriptor is verified before the read returns; this
+  may read additional source bytes and a failed check may leave already written
+  bytes in the sink.
+- Local headers do not contain entry comments, external attributes, or
+  symbolic-link metadata; these are not exposed. Use `ZipReader` when random
+  access is available.
+- Store entries must include sizes in the local header. Store entries with a
+  data descriptor cannot be positioned sequentially and throw `ZipException`.
+- Data descriptor signatures (`0x08074B50`) are optional. If the first descriptor
+  word equals the signature, it is consumed as a signature; otherwise it is the
+  CRC32. A CRC32 that happens to equal the signature cannot be parsed as an
+  unsigned descriptor.
+- Descriptor sizes use 64-bit fields when the local header contains a ZIP64
+  size sentinel or ZIP64 extra record, and 32-bit fields otherwise. Non-standard
+  writers that use 64-bit descriptors without that local ZIP64 marker are not
+  supported.
+- Descriptor entries always use the pure Dart inflater so bytes after the
+  DEFLATE stream can be recovered; known-size entries continue to use the
+  platform inflater.
 
 ## Streaming writes
 
@@ -221,8 +269,10 @@ how readers classify the entry.
 
 ## Compression and platform notes
 
-- On the VM, `ZipReader`/`ZipWriter`/`ZipEncoder` use `dart:io`'s
-  `RawZLibFilter` for raw Deflate compression and decompression.
+- On the VM, known-size `ZipReader` entries and writers use `dart:io`'s
+  `RawZLibFilter` for raw Deflate compression and decompression. Entries with a
+  data descriptor read by `ZipStreamReader` always use the pure Dart inflater
+  so the bytes after the DEFLATE stream can be recovered.
 - `package:anzip/io.dart` is an optional VM-only file adapter; it is not
   imported by `package:anzip/anzip.dart` and is not available on the web.
 - On the web, the pure Dart inflater supports stored, fixed-Huffman, and
@@ -248,7 +298,9 @@ how readers classify the entry.
   `RangeError`.
 - Reading an entry to its end verifies both its uncompressed size and CRC32.
   Early `ZipEntrySource.close()` skips the remaining compressed data and
-  therefore skips verification.
+  therefore skips verification. A `ZipStreamEntry` behaves the same way;
+  skipping it with `close()` or by calling `nextEntry()` also skips
+  verification, but still consumes the sequential stream structure.
 - Output produced by an inflater is rejected immediately if it would exceed
   the entry's declared uncompressed size, guarding against oversized streams.
   `ZipReader.readBytes` still allocates the full uncompressed entry; prefer
@@ -257,9 +309,15 @@ how readers classify the entry.
 ## Notes and limitations
 
 - This release does not support encrypted entries, split/multi-disk archives,
-  in-place archive modification, or non-seekable sequential parsing.
+  or in-place archive modification. `ZipStreamReader` supports sequential,
+  non-seekable local-header parsing but does not parse central directories.
   `ZipRewriter` rewrites an archive into a new sink instead of modifying bytes
   in place; encrypted and unsupported entries cannot be rewritten.
+- `ZipStreamReader` exposes only local-header metadata. It does not expose
+  entry comments, external attributes, symbolic-link attributes, or the archive
+  comment. Store entries with data descriptors are unsupported. A descriptor
+  with no signature whose CRC32 equals the descriptor signature cannot be
+  identified as unsigned.
 - Encrypted entries are visible in `entries` with `isEncrypted == true`, but
   `openRead`/`readBytes` throw `ZipException`. Multi-disk archives are
   rejected at parse time.

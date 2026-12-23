@@ -68,6 +68,17 @@ final class DartInflateEngine implements InflateEngine {
   @override
   bool get isFinished => _done;
 
+  /// Returns compressed input bytes buffered but not consumed by the finished
+  /// DEFLATE stream.
+  ///
+  /// Remaining bits in the current byte are discarded. This method is
+  /// available only after [isFinished] and clears the buffered input.
+  Uint8List takeRemainingInput() {
+    if (_closed) throw StateError('inflater is closed');
+    if (!_done) throw StateError('inflate stream is not finished');
+    return _reader.takeRemainingBytes();
+  }
+
   @override
   Uint8List? pump() {
     if (_closed) throw StateError('inflater is closed');

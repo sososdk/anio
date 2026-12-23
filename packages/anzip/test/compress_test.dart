@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:anzip/src/compress/bit_io.dart';
 import 'package:anzip/src/compress/compression_engine.dart';
 import 'package:anzip/src/compress/dart_codec.dart';
+import 'package:anzip/src/compress/inflate.dart';
 import 'package:anzip/src/compress/tables.dart';
 import 'package:anzip/src/crc32.dart';
 import 'package:test/test.dart';
@@ -234,6 +235,63 @@ void main() {
         _inflate(codec.createInflater(), compressed, inputChunkSize: 3),
         bytes,
       );
+    });
+  });
+
+  group('inflater remaining input', () {
+    test('BitReader returns unread bytes after alignment', () {
+      final reader = BitReader();
+      final input = Uint8List.fromList([0x12, 0x34, 0x56]);
+      reader.addInput(input, 0, input.length);
+      expect(reader.ensureBits(3), isTrue);
+      expect(reader.readBits(3), input[0] & 0x07);
+      expect(reader.takeRemainingBytes(), Uint8List.fromList([0x34, 0x56]));
+      expect(reader.takeRemainingBytes(), isEmpty);
+    });
+
+    test('BitReader returns whole bytes buffered by ensureBits', () {
+      final reader = BitReader();
+      final input = Uint8List.fromList([0x12, 0x34, 0x56]);
+      reader.addInput(input, 0, input.length);
+      expect(reader.ensureBits(11), isTrue);
+      reader.readBits(3);
+      expect(reader.takeRemainingBytes(), Uint8List.fromList([0x34, 0x56]));
+      expect(reader.hasRemainingData, isFalse);
+    });
+
+    test('DartInflateEngine returns trailing descriptor bytes', () {
+      final data = Uint8List.fromList(
+        utf8.encode('descriptor trailing input test data'),
+      );
+      final compressed = _deflate(
+        const DartCompressionCodec().createDeflater(6),
+        data,
+      );
+      final combined = BytesBuilder(copy: false)
+        ..add(compressed)
+        ..add(const <int>[0xAA, 0xBB, 0xCC]);
+      final bytes = combined.takeBytes();
+      final engine = DartInflateEngine();
+      engine.addInput(bytes, 0, bytes.length);
+      engine.finishInput();
+      while (true) {
+        final chunk = engine.pump();
+        if (chunk == null) break;
+      }
+      expect(engine.isFinished, isTrue);
+      expect(
+        engine.takeRemainingInput(),
+        Uint8List.fromList([0xAA, 0xBB, 0xCC]),
+      );
+      engine.close();
+      expect(() => engine.takeRemainingInput(), throwsStateError);
+    });
+
+    test('DartInflateEngine rejects taking input before finish', () {
+      final engine = DartInflateEngine();
+      engine.addInput(Uint8List.fromList([0x01]), 0, 1);
+      expect(() => engine.takeRemainingInput(), throwsStateError);
+      engine.close();
     });
   });
 }

@@ -1,6 +1,6 @@
 name: anzip
-description: Pure Dart ZIP archive reader and writer with streaming Store/Deflate support, ZIP64, CRC32 verification, and anio integration.
-version: 3.3.0
+description: Pure Dart ZIP archive reader and writer with streaming Store/Deflate support, sequential stream parsing, ZIP64, CRC32 verification, and anio integration.
+version: 3.4.0
 # repository: https://github.com/<owner>/anio  # TODO: fill in before publishing
 resolution: workspace
 
