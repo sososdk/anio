@@ -13,6 +13,192 @@ import 'package:test/test.dart';
 import 'src/js_location_stub.dart'
     if (dart.library.js_interop) 'src/js_location_stub_web.dart';
 
+final class _FileSystemProxy implements FileSystem {
+  _FileSystemProxy(this._delegate);
+
+  final FileSystem _delegate;
+
+  @override
+  p.Context get path => _delegate.path;
+
+  @override
+  bool get supportsRandomAccess => _delegate.supportsRandomAccess;
+
+  @override
+  Future<Path> canonicalize(Path path) => _delegate.canonicalize(path);
+
+  @override
+  Future<AsyncSink> sink(Path file, {bool mustCreate = false}) =>
+      _delegate.sink(file, mustCreate: mustCreate);
+
+  @override
+  Future<void> delete(Path path, {bool mustExist = false}) =>
+      _delegate.delete(path, mustExist: mustExist);
+
+  @override
+  Future<void> atomicMove(Path source, Path target) =>
+      _delegate.atomicMove(source, target);
+
+  @override
+  Future<FileHandle> openReadOnly(Path file) => _delegate.openReadOnly(file);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _FailingAtomicMoveFs extends _FileSystemProxy {
+  _FailingAtomicMoveFs(super.delegate, this.error);
+
+  final Object error;
+  Path? movedSource;
+  Path? movedTarget;
+  bool? sourceExisted;
+
+  @override
+  Future<void> atomicMove(Path source, Path target) async {
+    movedSource = source;
+    movedTarget = target;
+    sourceExisted = await _delegate.exists(source);
+    throw error;
+  }
+}
+
+final class _CollidingTempFs extends _FileSystemProxy {
+  _CollidingTempFs(super.delegate);
+
+  final List<Path> attempts = [];
+
+  @override
+  Future<AsyncSink> sink(Path file, {bool mustCreate = false}) async {
+    if (mustCreate) {
+      attempts.add(file);
+      if (attempts.length == 1) {
+        throw _TestFileSystemException(
+          'File already exists',
+          status: FileSystemException.statusAlreadyExists,
+          path: file.toString(),
+        );
+      }
+    }
+    return super.sink(file, mustCreate: mustCreate);
+  }
+}
+
+final class _TestFileSystemException implements FileSystemException {
+  _TestFileSystemException(this.message, {this.status, this.path});
+
+  @override
+  final String message;
+
+  @override
+  final int? status;
+
+  @override
+  final String? path;
+
+  @override
+  OSError? get osError => null;
+}
+
+final class _FailingCloseFs implements fs_shim.FileSystem {
+  _FailingCloseFs(this._delegate, this._error);
+
+  final fs_shim.FileSystem _delegate;
+  final Object _error;
+
+  @override
+  String get name => _delegate.name;
+
+  @override
+  p.Context get path => _delegate.path;
+
+  @override
+  bool get supportsLink => _delegate.supportsLink;
+
+  @override
+  bool get supportsFileLink => _delegate.supportsFileLink;
+
+  @override
+  bool get supportsRandomAccess => _delegate.supportsRandomAccess;
+
+  @override
+  fs_shim.Directory get currentDirectory => _delegate.currentDirectory;
+
+  @override
+  fs_shim.Directory directory(String path) => _delegate.directory(path);
+
+  @override
+  fs_shim.File file(String path) =>
+      _FailingCloseFile(_delegate.file(path), _error);
+
+  @override
+  Future<fs_shim.FileSystemEntityType> type(
+    String path, {
+    bool followLinks = true,
+  }) => _delegate.type(path, followLinks: followLinks);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _FailingCloseFile implements fs_shim.File {
+  _FailingCloseFile(this._delegate, this._error);
+
+  final fs_shim.File _delegate;
+  final Object _error;
+
+  @override
+  String get path => _delegate.path;
+
+  @override
+  Future<fs_shim.RandomAccessFile> open({
+    fs_shim.FileMode mode = fs_shim.FileMode.read,
+  }) async {
+    final file = await _delegate.open(mode: mode);
+    return _FailingCloseRandomAccessFile(file, _error);
+  }
+
+  @override
+  fs_shim.FileStreamSink openWrite({
+    fs_shim.FileMode mode = fs_shim.FileMode.write,
+    Encoding encoding = utf8,
+  }) => _delegate.openWrite(mode: mode, encoding: encoding);
+
+  @override
+  Future<fs_shim.FileSystemEntity> delete({bool recursive = false}) =>
+      _delegate.delete(recursive: recursive);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _FailingCloseRandomAccessFile implements fs_shim.RandomAccessFile {
+  _FailingCloseRandomAccessFile(this._delegate, this._error);
+
+  final fs_shim.RandomAccessFile _delegate;
+  final Object _error;
+
+  @override
+  Future<void> close() async {
+    await _delegate.close();
+    throw _error;
+  }
+
+  @override
+  Future<int> length() => _delegate.length();
+
+  @override
+  Future<int> readInto(List<int> buffer, [int start = 0, int? end]) =>
+      _delegate.readInto(buffer, start, end);
+
+  @override
+  Future<fs_shim.RandomAccessFile> setPosition(int position) =>
+      _delegate.setPosition(position);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 final class _NoRandomAccessFs implements fs_shim.FileSystem {
   _NoRandomAccessFs(this._delegate);
 
@@ -299,6 +485,80 @@ void main() {
     expect(await readBytes(fs, zipPath), original);
     expect(await rootNames(fs), ['archive.zip']);
   });
+
+  test(
+    'propagates atomicMove failures and removes the temporary file',
+    () async {
+      final original = await readBytes(fs, zipPath);
+      final marker = StateError('move failed');
+      final failing = _FailingAtomicMoveFs(fs, marker);
+
+      await expectLater(
+        updateZip(failing, zipPath, (rewriter) async {
+          await rewriter.copyAll();
+          await rewriter.addBytes('moved.txt', utf8.encode('moved'));
+        }),
+        throwsA(same(marker)),
+      );
+      expect(failing.movedSource, isNotNull);
+      expect(failing.movedSource!.name, startsWith('.archive.zip.tmp-'));
+      expect(failing.sourceExisted, isTrue);
+      expect(failing.movedTarget?.name, 'archive.zip');
+      expect(await readBytes(fs, zipPath), original);
+      expect(await rootNames(fs), ['archive.zip']);
+
+      // Handles were closed, so the original archive can still be updated.
+      await updateZip(fs, zipPath, (rewriter) async {
+        await rewriter.copyAll();
+      });
+      final reader = await openZipReader(fs, zipPath);
+      expect(reader.entry('moved.txt'), isNull);
+      await reader.close();
+    },
+  );
+
+  test('retries temporary file creation when it already exists', () async {
+    final colliding = _CollidingTempFs(fs);
+    await updateZip(colliding, zipPath, (rewriter) async {
+      await rewriter.copyAll();
+      await rewriter.addBytes('retried.txt', utf8.encode('retried'));
+    });
+
+    expect(colliding.attempts, hasLength(2));
+    expect(colliding.attempts[0].name, startsWith('.archive.zip.tmp-'));
+    expect(colliding.attempts[1].name, startsWith('.archive.zip.tmp-'));
+    expect(
+      colliding.attempts[1].toString(),
+      isNot(colliding.attempts[0].toString()),
+    );
+    expect(await rootNames(fs), ['archive.zip']);
+    final reader = await openZipReader(fs, zipPath);
+    expect(
+      await reader.readBytes(reader.entry('retried.txt')!),
+      utf8.encode('retried'),
+    );
+    await reader.close();
+  });
+
+  test(
+    'propagates reader close failures and removes the temporary file',
+    () async {
+      final original = await readBytes(fs, zipPath);
+      final marker = StateError('reader close failed');
+      final failing = FileSystem.of(_FailingCloseFs(memory, marker));
+      final failingPath = Path.parse('/archive.zip', context: failing.path);
+
+      await expectLater(
+        updateZip(failing, failingPath, (rewriter) async {
+          await rewriter.copyAll();
+          await rewriter.addBytes('closed.txt', utf8.encode('closed'));
+        }),
+        throwsA(same(marker)),
+      );
+      expect(await readBytes(fs, zipPath), original);
+      expect(await rootNames(fs), ['archive.zip']);
+    },
+  );
 }
 
 final class _StreamSource implements AsyncSource {
