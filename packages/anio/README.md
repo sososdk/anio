@@ -169,6 +169,11 @@ remaining bytes so the write can be retried. Closing a buffered source does not
 wait for reads that are still running: they finish with the bytes read so far,
 and the buffer is cleared once they complete.
 
+`RealAsyncBufferedSource.source` and `RealAsyncBufferedSink.sink` expose the
+underlying delegate for adapters (such as `anfs` file-handle streams). Do not
+read from, write to, or close that delegate directly while the buffered wrapper
+is active: doing so bypasses buffering, error recovery, and close bookkeeping.
+
 ### Time limits
 
 Timeouts are handled by Dart's standard APIs at the call site:

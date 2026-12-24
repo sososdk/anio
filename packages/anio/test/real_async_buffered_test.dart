@@ -232,8 +232,13 @@ void main() {
     });
 
     test('public RealAsyncBufferedSource wraps a source', () async {
-      final source = RealAsyncBufferedSource(
-        _BufferAsyncSource(Buffer()..writeString('abc')),
+      final delegate = _BufferAsyncSource(Buffer()..writeString('abc'));
+      final source = RealAsyncBufferedSource(delegate);
+      expect(identical(source.source, delegate), isTrue);
+      expect(identical((source as AsyncSource).buffer(), source), isTrue);
+      expect(
+        identical((source.peek() as RealAsyncBufferedSource).source, delegate),
+        isFalse,
       );
       expect(await source.readString(), 'abc');
     });
@@ -374,6 +379,8 @@ void main() {
     test('public RealAsyncBufferedSink wraps a sink', () async {
       final delegate = _RecordingAsyncSink();
       final sink = RealAsyncBufferedSink(delegate);
+      expect(identical(sink.sink, delegate), isTrue);
+      expect(identical((sink as AsyncSink).buffer(), sink), isTrue);
       await sink.writeString('abc');
       await sink.flush();
       expect(delegate.data.readString(), 'abc');

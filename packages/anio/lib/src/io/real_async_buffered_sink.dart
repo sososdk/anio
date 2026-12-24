@@ -7,7 +7,7 @@ part of '../../anio.dart';
 /// were made. If the delegate fails without consuming all bytes of a write, the
 /// remaining bytes are restored to the buffer so the write can be retried.
 final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
-  /// Creates a buffered sink that forwards writes to [sink].
+  /// Creates a buffered sink that forwards writes to the given [AsyncSink].
   RealAsyncBufferedSink(this._sink);
 
   final AsyncSink _sink;
@@ -16,6 +16,14 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
 
   @override
   Buffer get buffer => _buffer;
+
+  /// The underlying sink this buffer writes to.
+  ///
+  /// This exposes the delegate for adapters such as `anfs` file-handle
+  /// streams. Do not write to or close the returned sink directly while this
+  /// buffered sink is in use; doing so bypasses buffering, error recovery, and
+  /// close bookkeeping.
+  AsyncSink get sink => _sink;
 
   void _restore(Buffer out) {
     if (out.isEmpty) return;

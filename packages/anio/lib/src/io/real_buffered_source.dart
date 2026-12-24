@@ -2,7 +2,7 @@ part of '../../anio.dart';
 
 /// A synchronous [BufferedSource] that buffers reads from a delegate [Source].
 final class RealBufferedSource with CloseGuard implements BufferedSource {
-  /// Creates a buffered source that reads from [source].
+  /// Creates a buffered source that reads from the given [Source].
   RealBufferedSource(this._source);
 
   final Source _source;

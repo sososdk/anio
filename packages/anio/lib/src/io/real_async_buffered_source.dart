@@ -11,7 +11,7 @@ part of '../../anio.dart';
 final class RealAsyncBufferedSource
     with CloseGuard
     implements AsyncBufferedSource {
-  /// Creates a buffered source that reads from [source].
+  /// Creates a buffered source that reads from the given [AsyncSource].
   RealAsyncBufferedSource(this._source);
 
   final AsyncSource _source;
@@ -20,6 +20,14 @@ final class RealAsyncBufferedSource
 
   @override
   Buffer get buffer => _buffer;
+
+  /// The underlying source this buffer reads from.
+  ///
+  /// This exposes the delegate for adapters such as `anfs` file-handle
+  /// streams. Do not read from or close the returned source directly while
+  /// this buffered source is in use; doing so bypasses buffering and close
+  /// bookkeeping.
+  AsyncSource get source => _source;
 
   /// Queues [action] after earlier reads and runs it while this source is
   /// still open.

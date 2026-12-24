@@ -20,7 +20,9 @@ A cross-platform asynchronous file system for Dart built on
 - **`FileMetadata`** — entity type, size, modification time, and symlink
   target.
 - **`FileHandle`** — random access `read` / `write` / `resize` / `flush` /
-  `length` / `close` over anio `Buffer` values, with serialized operations.
+  `length` / `close` plus Okio-style streaming `source` / `sink` /
+  `appendingSink`, `position` / `reposition`, over anio `Buffer` values, with
+  serialized operations and reference-counted deferred closing.
 - **anio integration** — `source`, `sink`, and `appendingSink` return
   `AsyncSource` / `AsyncSink`; call `.buffer()` for the full buffered API
   (UTF-8 lines, strings, integers, hashing, `readAll` / `writeAll`, ...). The
@@ -54,7 +56,7 @@ runtime when a capability is optional.
 
 ```yaml
 dependencies:
-  anfs: ^0.8.0
+  anfs: ^0.9.0
 ```
 
 ## Quick start
@@ -85,6 +87,57 @@ Future<void> main() async {
   await handle.close();
 }
 ```
+
+### FileHandle streams
+
+`FileHandle` also supports sequential streams with independent positions:
+
+```dart
+final handle = await fs.openReadWrite(file);
+
+// Read from offset 0 through a buffered source.
+final source = handle.source(fileOffset: 0).buffer();
+final first = await source.readByteArray(byteCount: 5);
+await source.close();
+
+// Write from offset 0 without truncating, or append at the current end.
+final sink = handle.sink(fileOffset: 0).buffer();
+await sink.writeString('hello');
+final bufferedPosition = handle.position(sink); // 5: includes buffered bytes
+await sink.flush();
+await handle.reposition(sink, 0);
+final position = handle.position(sink); // 0
+await sink.close();
+
+final appending = (await handle.appendingSink()).buffer();
+await appending.writeString(' world');
+await appending.close();
+await handle.close();
+```
+
+- `source({fileOffset = 0})` reads sequentially to EOF; `sink({fileOffset = 0})`
+  writes sequentially without truncating the file (use `resize(0)` to truncate).
+  Each stream has its own cursor, and operations are serialized with the
+  handle's random-access operations on one queue.
+- `appendingSink()` queries `length()` when called and starts writing at that
+  captured offset.
+- `position(stream)` returns a synchronous snapshot; `reposition(stream, position)`
+  is asynchronous and orders the cursor change with accepted operations.
+  Both accept raw sources/sinks and direct `.buffer()` wrappers
+  (`RealAsyncBufferedSource` / `RealAsyncBufferedSink`), adjusting for buffered
+  bytes. Repositioning a buffered source waits for previously accepted wrapper
+  operations; repositioning a buffered sink emits its pending bytes first.
+  `peek()`, nested/custom wrappers, and streams from another handle are
+  rejected. Do not start concurrent operations on a buffered wrapper while
+  `reposition` is running.
+- Closing a stream does not close the handle. Closing the handle marks it closed
+  immediately (new handle operations and new streams fail with `StateError`),
+  but already-created streams may continue reading and writing; the underlying
+  file is released when the handle and all created streams are closed. With
+  open streams, `await handle.close()` only waits for operations already queued
+  on the handle and does not wait for streams to close; the last stream's
+  `close()` observes the physical close error. On Windows, close every stream
+  and the handle before deleting or moving the file.
 
 ## ZIP archives
 
@@ -462,9 +515,15 @@ sink, or handle, or writing through a read-only handle, throws `StateError`.
   (in-memory or single-record IndexedDB storage) written data becomes visible
   when the sink is closed, not on `flush()`.
 - `openReadWrite` opens the file without truncating it (use `resize(0)` to
-  truncate). Handles from `openReadOnly` reject `write` and `resize` with a
-  `StateError`. Random access is not available on every backend (for example
-  OPFS).
+  truncate). Handles from `openReadOnly` reject `write`, `resize`, `sink`, and
+  `appendingSink` with a `StateError`. Random access is not available on every
+  backend (for example OPFS).
+- `FileHandle.close()` is logically immediate but physically deferred while
+  streams created by the handle remain open; unclosed streams keep the file
+  handle alive (blocking deletion or replacement on Windows). Stream positions
+  are independent; `position` is a synchronous snapshot of completed
+  operations, and buffered sinks may temporarily report a position before an
+  in-flight emit finishes.
 - `source` reads are pull-based through a random access handle when the
   backend supports random access. Backends without random access fall back to
   the fs_shim read stream, which may buffer ahead.

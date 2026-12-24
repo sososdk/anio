@@ -3,7 +3,7 @@ part of '../../anio.dart';
 /// A synchronous [BufferedSink] that buffers writes in memory before
 /// forwarding complete segments to a delegate [Sink].
 final class RealBufferedSink with CloseGuard implements BufferedSink {
-  /// Creates a buffered sink that forwards writes to [sink].
+  /// Creates a buffered sink that forwards writes to the given [Sink].
   RealBufferedSink(this._sink);
 
   final Sink _sink;

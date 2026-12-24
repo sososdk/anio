@@ -1,3 +1,7 @@
+## 3.1.0
+
+- Added `RealAsyncBufferedSource.source` and `RealAsyncBufferedSink.sink` getters exposing the underlying delegate for adapters. Direct use of the delegate while the buffered wrapper is active bypasses buffering and close bookkeeping.
+
 ## 3.0.0
 
 - Initial release of the rewritten `anio` package.

@@ -23,4 +23,5 @@ part 'src/file_system.dart';
 part 'src/file_source.dart';
 part 'src/file_sink.dart';
 part 'src/file_handle.dart';
+part 'src/file_handle_stream.dart';
 part 'src/scope.dart';
