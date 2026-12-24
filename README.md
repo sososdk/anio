@@ -40,6 +40,10 @@ dart run melos analyze --fatal-infos --fatal-warnings
 # Tests
 dart run melos test
 
+# Browser tests (-p chrome) must run with a package directory as cwd (e.g. `cd packages/anzip`),
+# not `dart test packages/<name>` from the repo root: the leading `packages/` URL segment breaks
+# package:test's relative `packages/test/dart.js` resolution via shelf_packages_handler.
+
 # Publish dry run for one package
 dart pub -C packages/anio_example publish --dry-run
 ```
