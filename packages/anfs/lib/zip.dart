@@ -2,11 +2,12 @@
 ///
 /// Provides file-backed streaming readers through [openZipReader], a read-only
 /// virtual file system through [openZip], multi-part archive reads through
-/// [openZipReaderParts] and [openZipParts], and safe archive replacement through
-/// [updateZip].
+/// [openZipReaderParts] and [openZipParts], safe archive replacement through
+/// [updateZip], and validated extraction through [extractZip].
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -29,6 +30,7 @@ export 'package:anzip/anzip.dart'
         ZipRewriter;
 
 part 'src/zip/zip_random_access.dart';
+part 'src/zip/zip_extract.dart';
 part 'src/zip/zip_file_system.dart';
 part 'src/zip/zip_update.dart';
 
@@ -109,7 +111,99 @@ extension FileSystemZipExtensions on FileSystem {
   /// See [openZip] for ownership, password, and close requirements.
   Future<ZipFileSystem> openZip(Path zipPath, {String? password}) =>
       _openZip(this, zipPath, password: password);
+
+  /// Extracts the ZIP archive at [zipPath] into [destinationDirectory].
+  ///
+  /// See [extractZip] for validation, symlink, overwrite, and atomicity rules.
+  Future<void> extractZip(
+    Path zipPath,
+    Path destinationDirectory, {
+    bool overwrite = false,
+    bool allowSymlinks = false,
+    String? password,
+    int? maxEntries,
+    int? maxTotalUncompressedBytes,
+  }) => _extractZip(
+    this,
+    zipPath,
+    destinationDirectory,
+    overwrite: overwrite,
+    allowSymlinks: allowSymlinks,
+    password: password,
+    maxEntries: maxEntries,
+    maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+  );
 }
+
+/// Extracts the single-disk ZIP archive at [zipPath] into [destinationDirectory]
+/// with path and symbolic-link safety checks.
+///
+/// All entry names and cross-entry conflicts are validated with
+/// `ZipReader.safeEntryPaths()` before anything is written. Unsafe names,
+/// duplicate non-directory paths, file/directory collisions, and
+/// non-directory ancestors throw [ZipException] (with `entryName` set) and
+/// leave the destination untouched.
+///
+/// By default (`allowSymlinks: false`), any symbolic-link entry throws
+/// [ZipException] before any file is written. With `allowSymlinks: true`, links
+/// are created only if [fileSystem] supports links (otherwise throws
+/// [UnsupportedError]); every link target is read and validated up front as
+/// non-empty UTF-8 text without NUL, relative (no leading `/`, `\`, or drive
+/// prefix), and resolving lexically from the link's parent directory inside
+/// [destinationDirectory] (lexical check only; pre-existing symlinks on the
+/// target path itself are not resolved). Link targets are written as relative
+/// link text via `FileSystem.createSymlink`.
+///
+/// [overwrite] defaults to `false`: an existing regular file or symlink at a
+/// target path throws [ZipException] before writing; existing real directories
+/// at directory entries are allowed. Type mismatches between an existing
+/// directory and a file/link target (or an existing file/link at a directory
+/// path) always throw and directories are never recursively deleted.
+///
+/// Symbolic links in the destination are never followed or written through:
+/// an existing symlink [destinationDirectory] or any existing symlink ancestor
+/// inside it is rejected, and replacing an existing symlink deletes the link
+/// itself before replacement. Ancestors above [destinationDirectory] are
+/// trusted from the caller. Files are written to a temporary sibling file
+/// first, fully read to EOF (verifying CRC32/size and AES HMAC when applicable)
+/// and closed before [FileSystem.atomicMove] replaces the target, so a failed
+/// entry leaves any pre-existing target file unchanged and removes the
+/// temporary file.
+///
+/// Whole-archive extraction is not transactional: entries completed before a
+/// failure remain extracted. [FileSystem.atomicMove] deletes an existing target
+/// before renaming and is not strongly transactional under concurrent
+/// modification; callers must not concurrently modify the destination during
+/// extraction. `mtime` and Unix permission attributes are not restored.
+///
+/// [password] decrypts ZipCrypto/WinZip AES entries (UTF-8; unencrypted entries
+/// ignore it). [maxEntries] and [maxTotalUncompressedBytes] optionally bound
+/// entry count and declared total uncompressed bytes (negative values throw
+/// [ArgumentError]; `null` means unlimited). Symbolic link targets are capped
+/// at 32 KiB during preflight. Only single-disk archives are supported. On
+/// Windows-style path contexts, case-folded conflicts, `:` characters, reserved
+/// device names, and trailing dots/spaces in path segments are also rejected;
+/// Windows file symbolic links are generally unsupported by the host and may
+/// fail when creating the link.
+Future<void> extractZip(
+  FileSystem fileSystem,
+  Path zipPath,
+  Path destinationDirectory, {
+  bool overwrite = false,
+  bool allowSymlinks = false,
+  String? password,
+  int? maxEntries,
+  int? maxTotalUncompressedBytes,
+}) => _extractZip(
+  fileSystem,
+  zipPath,
+  destinationDirectory,
+  overwrite: overwrite,
+  allowSymlinks: allowSymlinks,
+  password: password,
+  maxEntries: maxEntries,
+  maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+);
 
 Future<ZipReader> _openZipReader(FileSystem fileSystem, Path zipPath) async {
   final input = await _openZipRandomAccess(fileSystem, zipPath);

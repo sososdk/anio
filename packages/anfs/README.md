@@ -27,9 +27,10 @@ A cross-platform asynchronous file system for Dart built on
   `read` and `write` scope helpers open, buffer, and close files for you.
 - **ZIP archives** — `package:anfs/zip.dart` provides file-backed streaming
   `ZipReader` access (`openZipReader` and multi-part `openZipReaderParts`), a
-  read-only `ZipFileSystem` (`openZip` / `fs.openZip` and `openZipParts`), and
-  safe single-file archive replacement (`updateZip`) backed by `anzip`. Entry
-  contents are streamed and verified; no `dart:io` import is needed.
+  read-only `ZipFileSystem` (`openZip` / `fs.openZip` and `openZipParts`), safe
+  archive replacement (`updateZip`), and validated extraction (`extractZip`)
+  backed by `anzip`. Entry contents are streamed and verified; no `dart:io`
+  import is needed.
 - **All platforms** — the same code runs on the Dart VM, Flutter, the browser
   (IndexedDB or OPFS through fs_shim), and in-memory test file systems. The
   library never imports `dart:io`.
@@ -53,7 +54,7 @@ runtime when a capability is optional.
 
 ```yaml
 dependencies:
-  anfs: ^0.6.0
+  anfs: ^0.7.0
 ```
 
 ## Quick start
@@ -87,9 +88,10 @@ Future<void> main() async {
 
 ## ZIP archives
 
-The separate entrypoint `package:anfs/zip.dart` adds read-only ZIP support on
-top of [`anzip`](https://pub.dev/packages/anzip). It works with any `anfs`
-backend. Import both the main library and the ZIP entrypoint:
+The separate entrypoint `package:anfs/zip.dart` adds ZIP reading, archive
+updating, and validated extraction on top of
+[`anzip`](https://pub.dev/packages/anzip). It works with any `anfs` backend.
+Import both the main library and the ZIP entrypoint:
 
 ```dart
 import 'package:anfs/anfs.dart';
@@ -243,6 +245,54 @@ await updateZip(
 - On backends without random access (such as OPFS), the existing fallback
   loads the original archive bytes into memory before rewriting.
 
+### Extracting an archive safely
+
+`extractZip` (or `fs.extractZip`) validates all entry names and conflicts with
+`ZipReader.safeEntryPaths()` before writing anything, then streams entries into
+`destinationDirectory`:
+
+```dart
+await extractZip(
+  fs,
+  zipPath,
+  Path.parse('/tmp/unpacked', context: fs.path),
+  password: 'archive-password', // optional; for ZipCrypto / WinZip AES
+  overwrite: false, // default: refuse existing files/symlinks
+  allowSymlinks: false, // default: refuse symlink entries up front
+  maxTotalUncompressedBytes: 256 * 1024 * 1024, // optional bomb guard
+);
+```
+
+- Unsafe paths, cross-entry conflicts, or policy rejections throw `ZipException`
+  before creating `destinationDirectory` (or writing into an existing one).
+- `allowSymlinks: true` requires a backend with `supportsLink` (otherwise
+  `UnsupportedError`). Every link target is read and checked up front: valid
+  UTF-8, non-empty, no NUL, relative (no leading `/`, `\`, or drive prefix), and
+  lexically resolved from the link's parent directory it must stay inside
+  `destinationDirectory`. Links are created with relative link text.
+- Symbolic links already present on the destination filesystem are never
+  followed or written through: a symlink `destinationDirectory` or any symlink
+  ancestor inside it is rejected, and replacing an existing symlink (with
+  `overwrite: true`) deletes the link itself. Never uses recursive delete to
+  clear directories. Ancestors above `destinationDirectory` are trusted from
+  the caller.
+- Files are streamed to a temporary sibling file first, verified to EOF (CRC32,
+  size, and AES HMAC), closed, and then moved over the target with `atomicMove`.
+  If an entry fails, its temporary file is removed and an existing target file
+  is left unchanged. Extraction of the whole archive is **not** transactional:
+  entries completed before a failure remain. Do not concurrently modify the
+  destination during extraction.
+- `overwrite: false` also allows existing real directories at directory
+  entries. Type mismatches (existing directory vs file/link target, or existing
+  file/link at a directory target) are rejected even with `overwrite: true`.
+- Only single-disk archives are supported; multi-part archives can be read via
+  `openZipParts` / `ZipReader.openParts` (or streamed sequentially with
+  `ZipStreamReader.fromParts` from `anzip`). On Windows-style path contexts,
+  case-folded path conflicts, `:` characters, reserved device names, and
+  trailing dots/spaces are also rejected. `mtime` and Unix permission bits are
+  not restored. On backends without random access, the ZIP bytes are buffered
+  in memory.
+
 ## Reading and writing
 
 `source`, `sink`, and `appendingSink` return anio's `AsyncSource` and
@@ -364,9 +414,11 @@ sink, or handle, or writing through a read-only handle, throws `StateError`.
   OPFS, no file links on Windows).
 - `ZipFileSystem` is read-only; mutating methods throw
   `FileSystemException`, and `openReadOnly` / `openReadWrite` are not
-  available. Multi-part readers and views are read-only; `updateZip` only
-  supports single-disk archive files. Encryption writing is not supported, and
-  ZIP writing uses `ZipWriter` directly over an `AsyncSink`.
+  available. Multi-part readers and views are read-only; `updateZip` and
+  `extractZip` only support single-disk archive files (`extractZip` refuses
+  symlink entries unless `allowSymlinks: true` is passed, and never overwrites
+  directories). Encryption writing is not supported, and ZIP writing uses
+  `ZipWriter` directly over an `AsyncSink`.
 
 ## Development
 

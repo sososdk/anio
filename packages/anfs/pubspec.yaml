@@ -1,6 +1,6 @@
 name: anfs
 description: Cross-platform asynchronous file system for Dart built on fs_shim, providing an Okio-style FileSystem, Path, FileMetadata, and FileHandle API integrated with anio.
-version: 0.6.0
+version: 0.7.0
 # repository: https://github.com/<owner>/anio  # TODO: fill in before publishing
 resolution: workspace
 
@@ -9,7 +9,7 @@ environment:
 
 dependencies:
   anio: ^3.0.0
-  anzip: ^3.7.0
+  anzip: ^3.8.0
   fs_shim: ^2.8.2
   path: ^1.9.0
 

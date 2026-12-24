@@ -1,3 +1,7 @@
+## 0.7.0
+
+- Added `extractZip` (top-level and `FileSystem` extension) for safe, streaming single-disk extraction through `FileSystem`: upfront path/conflict validation via `ZipReader.safeEntryPaths()`, symlink policy and link-target containment checks (`allowSymlinks`), `overwrite` control, Windows-specific name/case checks, optional `maxEntries`/`maxTotalUncompressedBytes` limits, and temporary-file replacement so failed entries do not corrupt existing files. Requires `anzip ^3.8.0`.
+
 ## 0.6.0
 
 - Added optional `sourcePassword` to `updateZip` to decrypt encrypted source entries copied by the build callback. Per-entry output encryption is controlled by passing `ZipEncryptionOptions` to `ZipRewriter.copyEntry`, `copyAll`, or the `add*` methods inside the callback; omitting it writes plaintext.

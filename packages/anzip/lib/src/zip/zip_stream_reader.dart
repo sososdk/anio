@@ -75,6 +75,42 @@ final class ZipStreamReader with CloseGuard {
       _password = password,
       _input = _StreamInput(input);
 
+  /// Creates a sequential reader over the concatenated logical byte stream of
+  /// [parts] in order (disk 0 first).
+  ///
+  /// Use this for byte-split segments (such as `.zip.001` parts) or parts
+  /// produced by `ZipWriter` with `partSize`. It concatenates the raw byte
+  /// streams without inspecting disk numbers, so local headers, compressed
+  /// data, and data descriptors may cross part boundaries; for PKZIP multi-disk
+  /// random access with per-disk offset checks, use [ZipReader.openParts].
+  ///
+  /// An optional four-byte `PK\x07\x08` spanning signature at the very start of
+  /// the global stream is skipped once. Later part starts are never stripped,
+  /// so a data descriptor signature at the start of a part is preserved. Empty
+  /// parts are skipped seamlessly.
+  ///
+  /// [parts] must not be empty; throws [ArgumentError] without closing any part
+  /// otherwise. The list is copied defensively. Close and password behavior
+  /// match [ZipStreamReader.new]: reaching a central directory or EOF does not
+  /// close parts, failed reads do not close parts, and [close] closes all parts
+  /// (including already exhausted or unread parts, attempting every close and
+  /// rethrowing the first close error) only when [closeInput] is `true`.
+  factory ZipStreamReader.fromParts(
+    List<AsyncSource> parts, {
+    bool closeInput = true,
+    String? password,
+  }) {
+    if (parts.isEmpty) {
+      throw ArgumentError.value(parts, 'parts', 'must not be empty');
+    }
+    final composite = _MultiPartStreamSource(parts);
+    return ZipStreamReader(
+      composite,
+      closeInput: closeInput,
+      password: password,
+    );
+  }
+
   final AsyncSource _source;
   final bool _closeInput;
   final String? _password;
@@ -1520,4 +1556,128 @@ final class _StreamInput {
     _pushbackOffset = 0;
     _eof = true;
   }
+}
+
+final class _MultiPartStreamSource with CloseGuard implements AsyncSource {
+  _MultiPartStreamSource(List<AsyncSource> parts)
+    : _parts = List<AsyncSource>.unmodifiable(parts);
+
+  static const int _markerSize = 4;
+
+  final List<AsyncSource> _parts;
+  int _partIndex = 0;
+  bool _prefixRead = false;
+  Uint8List? _pending;
+  int _pendingOffset = 0;
+
+  @override
+  Future<int> read(Buffer sink, int byteCount) async {
+    checkOpen('source is closed');
+    RangeError.checkNotNegative(byteCount, 'byteCount');
+    if (byteCount == 0) return 0;
+
+    if (!_prefixRead) await _readPrefix();
+
+    final pending = _pending;
+    if (pending != null && _pendingOffset < pending.length) {
+      final remaining = pending.length - _pendingOffset;
+      final count = byteCount < remaining ? byteCount : remaining;
+      sink.writeBytes(
+        Uint8List.sublistView(pending, _pendingOffset, _pendingOffset + count),
+      );
+      _pendingOffset += count;
+      if (_pendingOffset == pending.length) {
+        _pending = null;
+        _pendingOffset = 0;
+      }
+      return count;
+    }
+    return _readFromParts(sink, byteCount);
+  }
+
+  Future<void> _readPrefix() async {
+    _prefixRead = true;
+    final bytes = Uint8List(_markerSize);
+    var count = 0;
+    while (count < _markerSize) {
+      final n = await _readRaw(bytes, count, _markerSize - count);
+      if (n == -1) break;
+      count += n;
+    }
+    if (count == _markerSize &&
+        bytes[0] == 0x50 &&
+        bytes[1] == 0x4B &&
+        bytes[2] == 0x07 &&
+        bytes[3] == 0x08) {
+      return;
+    }
+    if (count > 0) {
+      _pending = Uint8List.fromList(Uint8List.sublistView(bytes, 0, count));
+      _pendingOffset = 0;
+    }
+  }
+
+  Future<int> _readRaw(Uint8List destination, int offset, int length) async {
+    while (true) {
+      if (_partIndex >= _parts.length) return -1;
+      final buffer = Buffer();
+      final count = await _parts[_partIndex].read(buffer, length);
+      if (count == -1) {
+        _partIndex++;
+        continue;
+      }
+      if (count == 0) throw StateError('Source returned 0 bytes');
+      if (count < 0 || count > length) {
+        throw StateError('Source returned invalid byte count');
+      }
+      final bytes = buffer.readByteArray();
+      if (bytes.length != count) {
+        throw StateError('Source returned invalid byte count');
+      }
+      destination.setRange(offset, offset + count, bytes);
+      return count;
+    }
+  }
+
+  Future<int> _readFromParts(Buffer sink, int byteCount) async {
+    while (true) {
+      if (_partIndex >= _parts.length) return -1;
+      final buffer = Buffer();
+      final count = await _parts[_partIndex].read(buffer, byteCount);
+      if (count == -1) {
+        _partIndex++;
+        continue;
+      }
+      if (count == 0) throw StateError('Source returned 0 bytes');
+      if (count < 0 || count > byteCount) {
+        throw StateError('Source returned invalid byte count');
+      }
+      final bytes = buffer.readByteArray();
+      if (bytes.length != count) {
+        throw StateError('Source returned invalid byte count');
+      }
+      sink.writeBytes(bytes);
+      return count;
+    }
+  }
+
+  @override
+  Future<void> close() => closeOnce(() async {
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    for (final part in _parts) {
+      try {
+        await part.close();
+      } catch (error, stackTrace) {
+        firstError ??= error;
+        firstStackTrace ??= stackTrace;
+      }
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(
+        firstError,
+        firstStackTrace ?? StackTrace.current,
+      );
+    }
+  });
 }

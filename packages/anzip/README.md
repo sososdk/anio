@@ -12,7 +12,8 @@ archive libraries.
   multi-disk parts with `ZipReader.openParts`; decrypt ZipCrypto and WinZip AES
   entries on read with `password`.
 - **`ZipStreamReader`** — sequentially parse a ZIP stream without random
-  access, streaming each entry while it is read.
+  access, streaming each entry while it is read. `ZipStreamReader.fromParts`
+  reads ordered part streams as one continuous byte stream.
 - **`ZipEntrySource`** — stream decompressed bytes for one entry without
   loading the whole entry into memory. The source verifies the CRC32 checksum
   and declared uncompressed size once the entry is fully read.
@@ -40,7 +41,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.8.0
+  anzip: ^3.9.0
 ```
 
 ## Quick start
@@ -214,8 +215,9 @@ await writer.close();
 - `openPartSink` receives 0-based disk numbers (`1` for the second part). `anzip`
   is file-name agnostic: callers map disks to `.z01`, `.z02`, ..., `.zip` files
   (or `archive.zip.001`... names expected by their tools), and read the result
-  with `ZipReader.openParts`. Do not feed a spanning marker or concatenated parts
-  directly to `ZipStreamReader`.
+  with `ZipReader.openParts` (or sequentially with `ZipStreamReader.fromParts`).
+  Use `ZipStreamReader.fromParts` rather than passing a spanning-marked or
+  concatenated multi-part stream to the single-source `ZipStreamReader`.
 - `closeSink: true` (default) flushes/closes each part sink on rotation and
   `close()`; with `closeSink: false`, writer flushes but never closes part sinks.
   Each opened sink is closed at most once. Failure closes/flushes remaining
@@ -242,6 +244,33 @@ try {
   await reader.close();
 }
 ```
+
+To read split parts sequentially without random access, pass ordered `AsyncSource`
+part streams (disk 0 first) to `ZipStreamReader.fromParts`:
+
+```dart
+final reader = ZipStreamReader.fromParts(partSources, password: 'optional-pw');
+try {
+  while (true) {
+    final entry = await reader.nextEntry();
+    if (entry == null) break;
+    await entry.readAll(sink); // read to EOF to verify CRC/descriptor
+  }
+} finally {
+  await reader.close();
+}
+```
+
+`fromParts` concatenates the raw byte streams in order: local headers, compressed
+data, and data descriptors can cross part boundaries, and an optional leading
+`PK\x07\x08` spanning marker is skipped once at the start of the global stream
+(never at later part starts, so a data descriptor signature at a part start is
+kept). Empty parts are skipped. Passing an empty `parts` list throws
+`ArgumentError` without closing any part. `closeInput` and `password` follow the
+same rules as the single-source constructor: `closeInput: true` closes every part
+on `reader.close()` (attempting all closes and rethrowing the first close error),
+while `closeInput: false` leaves every part open. Reaching central records or EOF
+does not close parts on its own.
 
 Pass `password` to `ZipStreamReader` to decrypt ZipCrypto and WinZip AES
 entries; unencrypted entries ignore it. Missing passwords, malformed encryption
@@ -541,8 +570,9 @@ final safeMap = reader.safeEntryPaths();
   `openPartSink`), and does not support multi-disk in-place updates
   (`updateZip` remains single-disk). `ZipReader.openParts` supports read-only
   multi-disk input. `ZipStreamReader` supports sequential, non-seekable
-  local-header parsing (including decryption) but does not parse central
-  directories or split multi-part inputs.
+  local-header parsing (including decryption), and `ZipStreamReader.fromParts`
+  accepts concatenated ordered part streams (without per-disk offset validation);
+  neither parses central directories.
   `ZipRewriter` rewrites an archive into a new sink instead of modifying bytes
   in place; encrypted entries require `sourcePassword`, and unsupported
   compression methods cannot be rewritten.
@@ -560,8 +590,9 @@ final safeMap = reader.safeEntryPaths();
   `ZipReader.open`/`decodeBytes` and are accepted only by
   `ZipReader.openParts` with valid disk fields.
 - Entry names, comments, and extra fields are preserved as stored. `anzip`
-  does not rewrite entry names or extract files. For explicit path safety
-  checks before extracting, use `normalizeZipEntryPath(name)` and
+  itself does not write extracted files to a filesystem (`extractZip` in
+  `package:anfs/zip.dart` provides validated `FileSystem` extraction). For
+  manual extraction, check paths with `normalizeZipEntryPath(name)` and
   `ZipReader.safeEntryPaths()`: they reject NUL, absolute/UNC/drive paths, and
   any `..` segment, and `safeEntryPaths()` additionally rejects duplicate
   non-directory paths, file/directory collisions, and non-directory ancestor
