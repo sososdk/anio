@@ -75,11 +75,6 @@ int _readUint16(Uint8List bytes, int offset) {
   return bytes[offset] + (bytes[offset + 1] << 8);
 }
 
-void _writeUint16(Uint8List bytes, int offset, int value) {
-  bytes[offset] = value & 0xFF;
-  bytes[offset + 1] = (value >>> 8) & 0xFF;
-}
-
 void _writeUint32(Uint8List bytes, int offset, int value) {
   bytes[offset] = value & 0xFF;
   bytes[offset + 1] = (value >>> 8) & 0xFF;
@@ -407,7 +402,7 @@ void main() {
   });
 
   test(
-    'rejects encrypted, unsupported, and stored descriptor entries',
+    'rejects encrypted, unsupported, and encrypted stored descriptor entries',
     () async {
       final encrypted = _rawStoredArchive(
         name: 'encrypted.txt',
@@ -443,23 +438,33 @@ void main() {
       );
       await unknownReader.close();
 
-      final sink = _StreamSink();
-      final writer = ZipWriter(sink);
-      await writer.addBytes(
-        'stored.txt',
-        utf8.encode('stored'),
-        compression: ZipCompression.store,
-      );
-      await writer.close();
-      final archive = Uint8List.fromList(sink.takeBytes());
-      final local = _findSignature(archive, 0x04034B50);
-      _writeUint16(archive, local + 6, 0x0008);
-      final storedDescriptorReader = ZipStreamReader(_ChunkedSource(archive));
-      await expectLater(
-        storedDescriptorReader.nextEntry(),
-        throwsA(isA<ZipException>()),
-      );
-      await storedDescriptorReader.close();
+      for (final encryption in const <ZipEncryption>[
+        ZipEncryption.zipCrypto,
+        ZipEncryption.winZipAes256,
+      ]) {
+        final sink = _StreamSink();
+        final writer = ZipWriter(sink);
+        await writer.addSource(
+          'encrypted-stored.bin',
+          _ChunkedSource(utf8.encode('encrypted stored descriptor content')),
+          compression: ZipCompression.store,
+          encryption: ZipEncryptionOptions(
+            password: 'store-pw',
+            encryption: encryption,
+          ),
+        );
+        await writer.close();
+        final archive = sink.takeBytes();
+        final storedDescriptorReader = ZipStreamReader(
+          _ChunkedSource(archive),
+          password: 'store-pw',
+        );
+        await expectLater(
+          storedDescriptorReader.nextEntry(),
+          throwsA(isA<ZipException>()),
+        );
+        await storedDescriptorReader.close();
+      }
     },
   );
 

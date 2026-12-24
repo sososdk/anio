@@ -295,17 +295,29 @@ and `compression` returns the effective Store/Deflate method from `0x9901`.
 - Local headers do not contain entry comments, external attributes, or
   symbolic-link metadata; these are not exposed. Use `ZipReader` when random
   access is available.
-- Store entries must include sizes in the local header. Store entries with a
-  data descriptor cannot be positioned sequentially and throw `ZipException`.
-- Data descriptor signatures (`0x08074B50`) are optional. If the first descriptor
-  word equals the signature, it is consumed as a signature; otherwise it is the
-  CRC32. A CRC32 that happens to equal the signature cannot be parsed as an
-  unsigned descriptor.
+- Non-encrypted Store entries may include sizes in the local header or use a
+  signed data descriptor (`PK\x07\x08`, produced by `ZipWriter.addSource` and
+  Python `zipfile`). Signed Store descriptors are located by scanning for the
+  signature and matching `compressedSize == uncompressedSize` to the data
+  byte count, then verifying CRC32 and sizes. Unsigned Store descriptors and
+  encrypted Store descriptors (`ZipCrypto`/AES) cannot be positioned reliably
+  or without whole-stream buffering and throw `ZipException` (encrypted ones
+  fail in `nextEntry()`). Note that an adversarial uncompressed payload
+  containing a signature plus byte-exact fake size words could mimic a
+  descriptor boundary; CRC32 still catches payload mismatches when reading the
+  entry. Skipping an entry (`nextEntry()`) intentionally skips CRC checks, so a
+  fake descriptor with matching size words could be accepted during a skip.
+  `ZipReader` with central metadata is preferred for fully untrusted archives.
+- For Deflate entries, data descriptor signatures (`0x08074B50`) are optional:
+  if the first descriptor word equals the signature, it is consumed as a
+  signature; otherwise it is the CRC32. A CRC32 that happens to equal the
+  signature cannot be parsed as an unsigned Deflate descriptor. Store data
+  descriptors require the signature.
 - Descriptor sizes use 64-bit fields when the local header contains a ZIP64
   size sentinel or ZIP64 extra record, and 32-bit fields otherwise. Non-standard
   writers that use 64-bit descriptors without that local ZIP64 marker are not
   supported.
-- Descriptor entries always use the pure Dart inflater so bytes after the
+- Deflate descriptor entries use the pure Dart inflater so bytes after the
   DEFLATE stream can be recovered; known-size entries continue to use the
   platform inflater.
 
@@ -578,8 +590,9 @@ final safeMap = reader.safeEntryPaths();
   compression methods cannot be rewritten.
 - `ZipStreamReader` exposes only local-header metadata. It does not expose
   entry comments, external attributes, symbolic-link attributes, or the archive
-  comment. Store entries with data descriptors are unsupported, including
-  encrypted Store entries with descriptors. A descriptor
+  comment. Only non-encrypted Store entries with a signed (`PK\x07\x08`) data
+  descriptor are supported among descriptor Store entries; unsigned or
+  encrypted Store descriptors are rejected. An unsigned Deflate descriptor
   with no signature whose CRC32 equals the descriptor signature cannot be
   identified as unsigned.
 - Encrypted entries are visible in `entries` with `isEncrypted == true`.

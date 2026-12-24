@@ -188,7 +188,7 @@ void main() {
   );
 
   test(
-    'reads a Python deflate descriptor and rejects its stored descriptor',
+    'reads Python deflate and signed stored data descriptors sequentially',
     () async {
       final reader = ZipStreamReader(_ChunkedSource(_pyStream, chunkSize: 3));
       try {
@@ -200,7 +200,14 @@ void main() {
           await _readEntry(streamed),
           utf8.encode('streamed data descriptor content ' * 30),
         );
-        await expectLater(reader.nextEntry(), throwsA(isA<ZipException>()));
+        final stored = await reader.nextEntry();
+        expect(stored, isNotNull);
+        expect(stored!.name, 'stored_stream.bin');
+        expect(stored.compression, ZipCompression.store);
+        expect(stored.hasDataDescriptor, isTrue);
+        expect(await _readEntry(stored), List<int>.generate(100, (i) => i));
+        expect(stored.uncompressedSize, 100);
+        expect(await reader.nextEntry(), isNull);
       } finally {
         await reader.close();
       }

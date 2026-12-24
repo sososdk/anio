@@ -3,7 +3,8 @@
 /// Provides file-backed streaming readers through [openZipReader], a read-only
 /// virtual file system through [openZip], multi-part archive reads through
 /// [openZipReaderParts] and [openZipParts], safe archive replacement through
-/// [updateZip], and validated extraction through [extractZip].
+/// [updateZip], and validated extraction through [extractZip] and
+/// [extractZipParts].
 library;
 
 import 'dart:async';
@@ -133,6 +134,30 @@ extension FileSystemZipExtensions on FileSystem {
     maxEntries: maxEntries,
     maxTotalUncompressedBytes: maxTotalUncompressedBytes,
   );
+
+  /// Extracts the multi-part ZIP archive at ordered [zipPaths] into
+  /// [destinationDirectory].
+  ///
+  /// See [extractZipParts] for part ordering and validation, symlink,
+  /// overwrite, and atomicity rules.
+  Future<void> extractZipParts(
+    List<Path> zipPaths,
+    Path destinationDirectory, {
+    bool overwrite = false,
+    bool allowSymlinks = false,
+    String? password,
+    int? maxEntries,
+    int? maxTotalUncompressedBytes,
+  }) => _extractZipParts(
+    this,
+    List<Path>.of(zipPaths),
+    destinationDirectory,
+    overwrite: overwrite,
+    allowSymlinks: allowSymlinks,
+    password: password,
+    maxEntries: maxEntries,
+    maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+  );
 }
 
 /// Extracts the single-disk ZIP archive at [zipPath] into [destinationDirectory]
@@ -180,7 +205,8 @@ extension FileSystemZipExtensions on FileSystem {
 /// ignore it). [maxEntries] and [maxTotalUncompressedBytes] optionally bound
 /// entry count and declared total uncompressed bytes (negative values throw
 /// [ArgumentError]; `null` means unlimited). Symbolic link targets are capped
-/// at 32 KiB during preflight. Only single-disk archives are supported. On
+/// at 32 KiB during preflight. Only single-disk archives are supported; use
+/// [extractZipParts] for multi-part archives. On
 /// Windows-style path contexts, case-folded conflicts, `:` characters, reserved
 /// device names, and trailing dots/spaces in path segments are also rejected;
 /// Windows file symbolic links are generally unsupported by the host and may
@@ -197,6 +223,46 @@ Future<void> extractZip(
 }) => _extractZip(
   fileSystem,
   zipPath,
+  destinationDirectory,
+  overwrite: overwrite,
+  allowSymlinks: allowSymlinks,
+  password: password,
+  maxEntries: maxEntries,
+  maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+);
+
+/// Extracts the multi-part ZIP archive whose ordered part paths are [zipPaths]
+/// into [destinationDirectory] with path and symbolic-link safety checks.
+///
+/// [zipPaths] must be ordered by disk number starting with disk 0 (for example
+/// `archive.z01`, ..., and the final `.zip` containing the end of central
+/// directory; EOCD must be on the last part). [zipPaths] must not be empty
+/// (throws [ArgumentError] without touching the filesystem) and each part file
+/// must be non-empty. The list is copied before opening. Parts are read
+/// read-only and closed by this function on completion or failure; part
+/// opening or archive parsing failures close already opened parts and rethrow
+/// the original error, and an extraction error takes precedence over a close
+/// error.
+///
+/// Validation, [overwrite], [allowSymlinks], [password],
+/// [maxEntries], [maxTotalUncompressedBytes], path and symbolic-link safety,
+/// temporary-file replacement, atomicity, and platform restrictions are
+/// identical to [extractZip]: all path, symlink-target, limit, and
+/// pre-existing-target checks run before creating [destinationDirectory] or
+/// writing files. Entry data and local headers may cross part boundaries
+/// transparently via the multi-part [ZipReader].
+Future<void> extractZipParts(
+  FileSystem fileSystem,
+  List<Path> zipPaths,
+  Path destinationDirectory, {
+  bool overwrite = false,
+  bool allowSymlinks = false,
+  String? password,
+  int? maxEntries,
+  int? maxTotalUncompressedBytes,
+}) => _extractZipParts(
+  fileSystem,
+  List<Path>.of(zipPaths),
   destinationDirectory,
   overwrite: overwrite,
   allowSymlinks: allowSymlinks,

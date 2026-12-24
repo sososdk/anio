@@ -26,11 +26,17 @@ int _readZip64Value(
 /// available: entry comments, external attributes, symbolic-link attributes,
 /// and the archive comment are not exposed.
 ///
-/// Store entries must contain their sizes in the local header. Deflate entries
-/// may use a data descriptor (general purpose bit 3); those entries are decoded
-/// with the pure Dart inflater so the bytes after the compressed stream can be
-/// recovered. Store entries with a data descriptor cannot be parsed
-/// sequentially and are rejected. Unsupported compression methods are rejected.
+/// Store entries must contain their sizes in the local header, or may use a
+/// signed data descriptor (`PK\x07\x08`, general purpose bit 3) which is
+/// located by scanning for a self-consistent descriptor. Deflate entries may
+/// use a data descriptor decoded with the pure Dart inflater so the bytes after
+/// the compressed stream can be recovered. Store data descriptors without a
+/// signature cannot be located reliably in an uncompressed sequential stream
+/// and fail with [ZipException] during reads (adversarial payloads that mimic
+/// a valid descriptor's size fields are caught by CRC verification on read;
+/// skipping entries deliberately does not verify CRC, so such fake descriptors
+/// could be accepted during a skip). Encrypted Store entries with data descriptors are
+/// not supported. Other unsupported compression methods are rejected.
 ///
 /// Encrypted entries can be decrypted by passing [password] (UTF-8 encoded;
 /// an empty string is a valid empty password). ZipCrypto and WinZip AES
@@ -56,11 +62,12 @@ int _readZip64Value(
 /// future; a close call marks the reader closed immediately, so queued
 /// operations that have not started will fail.
 ///
-/// Data descriptor entries always use the pure Dart inflater. Their descriptor
+/// Deflate data descriptor entries use the pure Dart inflater. Their descriptor
 /// uses 64-bit sizes when the local header contains a ZIP64 sentinel or ZIP64
-/// extra record, and 32-bit sizes otherwise. When a read consumes all currently
-/// available output and that completes the DEFLATE stream, the trailing
-/// descriptor is verified before the read returns.
+/// extra record, and 32-bit sizes otherwise (the same applies to Store data
+/// descriptors). When a read consumes all currently available output and that
+/// completes the DEFLATE stream or locates the trailing Store descriptor, the
+/// trailing descriptor is verified before the read returns.
 final class ZipStreamReader with CloseGuard {
   /// Creates a sequential reader over [input].
   ///
@@ -127,9 +134,9 @@ final class ZipStreamReader with CloseGuard {
   /// entry that was not fully read is skipped first; its remaining bytes are
   /// drained without verifying CRC32 or sizes, although structural errors such
   /// as a truncated entry or invalid data descriptor still fail. Skipping a
-  /// data descriptor entry still decompresses its DEFLATE stream to locate the
-  /// descriptor, so untrusted archives can consume CPU proportional to their
-  /// uncompressed size.
+  /// data descriptor entry still decompresses its DEFLATE stream or scans the
+  /// Store data to locate the descriptor, so untrusted archives can consume
+  /// CPU proportional to their uncompressed size.
   Future<ZipStreamEntry?> nextEntry() => _queue.schedule(_nextEntry);
 
   /// Releases buffered data and the inflater, then closes the input source
@@ -307,9 +314,11 @@ final class ZipStreamReader with CloseGuard {
         offset: headerOffset,
       );
     }
-    if (hasDataDescriptor && compression == ZipCompression.store) {
+    if (hasDataDescriptor &&
+        compression == ZipCompression.store &&
+        isEncrypted) {
       throw ZipException(
-        'Stored entries with data descriptors are not supported',
+        'Encrypted stored entries with data descriptors are not supported',
         offset: headerOffset,
       );
     }
@@ -527,18 +536,20 @@ final class ZipStreamReader with CloseGuard {
 /// before [ZipStreamReader.nextEntry] to skip the remaining data without
 /// verification; `nextEntry` also skips an entry that was left open. For data
 /// descriptor entries, when a read consumes all currently available output and
-/// that completes the DEFLATE stream, the trailing descriptor is verified
-/// before the read returns. This may read additional source bytes; if that
-/// check fails, bytes from the successful part of this `read` may already have
-/// been written to [read]'s sink, so callers should discard sink contents after
-/// an error.
+/// that completes the DEFLATE stream or locates the Store descriptor, the
+/// trailing descriptor is verified before the read returns. This may read
+/// additional source bytes; if that check fails, bytes from the successful
+/// part of this `read` may already have been written to [read]'s sink, so
+/// callers should discard sink contents after an error.
 ///
 /// Entry operations are serialized on the parent reader's operation queue.
 /// A close call marks the entry closed immediately, so queued operations that
 /// have not started will fail.
-/// Data descriptor entries always use the pure Dart inflater. Their descriptor
-/// uses 64-bit sizes when the local header contains a ZIP64 sentinel or ZIP64
-/// extra record, and 32-bit sizes otherwise.
+/// Deflate data descriptor entries use the pure Dart inflater. Descriptors use
+/// 64-bit sizes when the local header contains a ZIP64 sentinel or ZIP64 extra
+/// record, and 32-bit sizes otherwise. Store data descriptors must carry the
+/// `PK\x07\x08` signature; unsigned or encrypted Store descriptors are not
+/// supported.
 final class ZipStreamEntry with CloseGuard implements AsyncSource {
   ZipStreamEntry._({
     required this._reader,
@@ -679,7 +690,9 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
 
   Future<bool> _produce() async {
     if (_header.compression == ZipCompression.store) {
-      return _produceStore();
+      return _header.hasDataDescriptor
+          ? _produceStoreDescriptor()
+          : _produceStore();
     }
     return _header.hasDataDescriptor
         ? _produceDeflateDescriptor()
@@ -707,6 +720,124 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
     _output.writeBytes(bytes);
     if (_produced == size) await _verifyKnown();
     return true;
+  }
+
+  Future<bool> _produceStoreDescriptor() async {
+    final stoppedForOutput = await _scanStoreDescriptor(
+      verify: true,
+      consumeData: (count) {
+        _acceptDescriptorOutput(_input.take(count));
+        return _output.length >= _readChunkSize;
+      },
+    );
+    if (stoppedForOutput) return true;
+    _finished = true;
+    return _output.isNotEmpty;
+  }
+
+  Future<void> _drainStoreDescriptor() async {
+    await _scanStoreDescriptor(
+      verify: false,
+      consumeData: (count) {
+        _input.discard(count);
+        return false;
+      },
+    );
+  }
+
+  /// Locates the next self-consistent signed Store data descriptor and consumes
+  /// it, returning `false`; returns `true` early if [consumeData] asks to stop
+  /// once enough data has been produced.
+  Future<bool> _scanStoreDescriptor({
+    required bool verify,
+    required bool Function(int count) consumeData,
+  }) async {
+    final descLen = _header.isZip64 ? 24 : 16;
+    var dataLength = _produced;
+
+    bool consume(int count) {
+      if (count <= 0) return false;
+      final stop = consumeData(count);
+      dataLength += count;
+      return stop;
+    }
+
+    while (true) {
+      if (_input.bufferedLength < 4) {
+        await _input.ensure(4);
+      }
+      final avail = _input.bufferedLength;
+      if (avail == 0) {
+        throw ZipException(
+          'Truncated data descriptor',
+          entryName: name,
+          offset: _input.position,
+        );
+      }
+      final searchLimit = avail >= 4 ? avail - 3 : 0;
+      final index = _input.findSignature(searchLimit);
+      if (index < 0) {
+        if (_input.eof) {
+          throw ZipException(
+            'Truncated data descriptor',
+            entryName: name,
+            offset: _input.position,
+          );
+        }
+        if (consume(avail - 3)) return true;
+        continue;
+      }
+      if (index > 0) {
+        if (consume(index)) return true;
+      }
+      if (!await _input.ensure(descLen)) {
+        throw ZipException(
+          'Truncated data descriptor',
+          entryName: name,
+          offset: _input.position,
+        );
+      }
+      final probe = _input.peek(descLen);
+      if (!_matchesStoreDescriptor(probe, dataLength)) {
+        if (consume(4)) return true;
+        continue;
+      }
+      await _readDescriptor(
+        verify: verify,
+        verifyCrc: _header.verifyCrc,
+        expectedCrc: _crc.value,
+        expectedCompressedSize: dataLength,
+        expectedUncompressedSize: dataLength,
+      );
+      return false;
+    }
+  }
+
+  bool _matchesStoreDescriptor(Uint8List probe, int expectedSize) {
+    final int compressed;
+    final int uncompressed;
+    try {
+      if (_header.isZip64) {
+        compressed = _readZip64Value(
+          probe,
+          8,
+          entryName: name,
+          errorOffset: _input.position,
+        );
+        uncompressed = _readZip64Value(
+          probe,
+          16,
+          entryName: name,
+          errorOffset: _input.position,
+        );
+      } else {
+        compressed = _readUint32(probe, 8);
+        uncompressed = _readUint32(probe, 12);
+      }
+    } on ZipException {
+      return false;
+    }
+    return compressed == expectedSize && uncompressed == expectedSize;
   }
 
   Future<bool> _produceDeflateKnown() async {
@@ -1153,9 +1284,12 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
   Future<void> _drainAndAbandon() async {
     try {
       if (!_finished && !_failed) {
-        if (_header.compression == ZipCompression.deflate &&
-            _header.hasDataDescriptor) {
-          await _drainDeflateDescriptor();
+        if (_header.hasDataDescriptor) {
+          if (_header.compression == ZipCompression.store) {
+            await _drainStoreDescriptor();
+          } else {
+            await _drainDeflateDescriptor();
+          }
         } else {
           await _skipKnownData();
         }
@@ -1417,6 +1551,80 @@ final class _StreamInput {
     if (bufferedLength == 0 && !await ensure(1)) return null;
     final count = maxCount < bufferedLength ? maxCount : bufferedLength;
     return take(count);
+  }
+
+  Uint8List peek(int count) {
+    RangeError.checkNotNegative(count, 'count');
+    if (count > bufferedLength) {
+      throw StateError('Not enough buffered bytes');
+    }
+    if (count == 0) return Uint8List(0);
+    final output = Uint8List(count);
+    var written = 0;
+    if (_hasPushback) {
+      final bytes = _pushback!;
+      final available = bytes.length - _pushbackOffset;
+      final take = available < count ? available : count;
+      output.setRange(0, take, bytes, _pushbackOffset);
+      written = take;
+    }
+    var chunkIndex = _chunkIndex;
+    var chunkOffset = _chunkOffset;
+    while (written < count) {
+      final chunk = _chunks[chunkIndex];
+      if (chunkOffset >= chunk.length) {
+        chunkIndex++;
+        chunkOffset = 0;
+        continue;
+      }
+      final available = chunk.length - chunkOffset;
+      final remaining = count - written;
+      final take = available < remaining ? available : remaining;
+      output.setRange(written, written + take, chunk, chunkOffset);
+      written += take;
+      chunkOffset += take;
+    }
+    return output;
+  }
+
+  int findSignature(int maxStartExclusive) {
+    RangeError.checkNotNegative(maxStartExclusive, 'maxStartExclusive');
+    if (maxStartExclusive <= 0) return -1;
+
+    final pb = _hasPushback ? _pushback! : null;
+    var pbOffset = pb == null ? 0 : _pushbackOffset;
+    var chunkIndex = _chunkIndex;
+    var chunkOffset = _chunkOffset;
+
+    int? nextByte() {
+      if (pb != null && pbOffset < pb.length) return pb[pbOffset++];
+      while (chunkIndex < _chunks.length) {
+        final chunk = _chunks[chunkIndex];
+        if (chunkOffset < chunk.length) return chunk[chunkOffset++];
+        chunkIndex++;
+        chunkOffset = 0;
+      }
+      return null;
+    }
+
+    var w0 = -1;
+    var w1 = -1;
+    var w2 = -1;
+    var w3 = -1;
+    final limit = maxStartExclusive + 3;
+    for (var index = 0; index < limit; index++) {
+      final byte = nextByte();
+      if (byte == null) return -1;
+      w0 = w1;
+      w1 = w2;
+      w2 = w3;
+      w3 = byte;
+      if (index >= 3 && w0 == 0x50 && w1 == 0x4B && w2 == 0x07 && w3 == 0x08) {
+        final start = index - 3;
+        if (start < maxStartExclusive) return start;
+      }
+    }
+    return -1;
   }
 
   Future<Uint8List> readExactly(

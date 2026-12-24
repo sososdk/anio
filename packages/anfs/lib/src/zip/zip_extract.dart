@@ -2,15 +2,11 @@ part of '../../zip.dart';
 
 const int _maxSymlinkTargetBytes = 32768;
 
-Future<void> _extractZip(
+Future<({Path base, FileMetadata? baseMeta})> _prepareExtractDestination(
   FileSystem fileSystem,
-  Path zipPath,
   Path destinationDirectory, {
-  bool overwrite = false,
-  bool allowSymlinks = false,
-  String? password,
-  int? maxEntries,
-  int? maxTotalUncompressedBytes,
+  required int? maxEntries,
+  required int? maxTotalUncompressedBytes,
 }) async {
   _validateExtractArguments(maxEntries, maxTotalUncompressedBytes);
 
@@ -19,115 +15,18 @@ Future<void> _extractZip(
   if (baseMeta != null && (baseMeta.isSymlink || !baseMeta.isDirectory)) {
     throw ZipException('Destination directory is not a real directory');
   }
+  return (base: base, baseMeta: baseMeta);
+}
 
-  final reader = await openZipReader(fileSystem, zipPath);
+Future<void> _withOwnedZipReader(
+  Future<ZipReader> Function() open,
+  Future<void> Function(ZipReader reader) body,
+) async {
+  final reader = await open();
   Object? error;
   StackTrace? stackTrace;
   try {
-    final paths = reader.safeEntryPaths();
-    _checkExtractLimits(reader, maxEntries, maxTotalUncompressedBytes);
-
-    final items = <({ZipEntry entry, String rel, bool isDir})>[
-      for (final entry in reader.entries)
-        (
-          entry: entry,
-          rel: _entryBaseRel(paths[entry]!),
-          isDir: entry.isDirectory && !entry.isSymlink,
-        ),
-    ];
-
-    if (fileSystem.path.style == p.Style.windows) {
-      for (final item in items) {
-        _validateWindowsRel(item.rel, item.entry);
-      }
-      _checkCaseInsensitiveConflicts(items);
-    }
-
-    final symlinkTargetPaths = <ZipEntry, Path>{};
-    final symlinkEntries = <ZipEntry>[
-      for (final item in items)
-        if (item.entry.isSymlink) item.entry,
-    ];
-    if (symlinkEntries.isNotEmpty) {
-      if (!allowSymlinks) {
-        throw ZipException(
-          'ZIP archive contains symbolic link entries',
-          entryName: symlinkEntries.first.name,
-        );
-      }
-      if (!fileSystem.supportsLink) {
-        throw UnsupportedError('Symbolic links are not supported');
-      }
-      for (final entry in symlinkEntries) {
-        final normalized = paths[entry]!;
-        if (normalized.endsWith('/')) {
-          throw _extractError(
-            'Symbolic link entry must not end with "/"',
-            entry,
-          );
-        }
-        if (entry.uncompressedSize > _maxSymlinkTargetBytes) {
-          throw _extractError('Symbolic link target is too large', entry);
-        }
-        final bytes = await reader.readBytes(entry, password: password);
-        final target = _decodeSymlinkTarget(bytes, entry);
-        final linkPath = base.resolve(_entryBaseRel(normalized));
-        final targetPath = _validateSymlinkTarget(
-          fileSystem.path,
-          base,
-          linkPath,
-          target,
-          entry,
-        );
-        symlinkTargetPaths[entry] = targetPath;
-      }
-    }
-
-    if (baseMeta != null) {
-      for (final item in items) {
-        await _preflightExistingTarget(
-          fileSystem,
-          base,
-          item.rel,
-          item.entry,
-          overwrite: overwrite,
-        );
-      }
-    }
-
-    if (baseMeta == null) {
-      await fileSystem.createDirectories(base);
-      final created = await fileSystem.metadataOrNull(base, followLinks: false);
-      if (created == null || created.isSymlink || !created.isDirectory) {
-        throw ZipException('Destination directory could not be created safely');
-      }
-    }
-
-    for (final item in items) {
-      final entry = item.entry;
-      if (item.isDir) {
-        await _ensureSafeDirectories(fileSystem, base, item.rel, entry);
-      } else if (entry.isSymlink) {
-        await _extractSymlink(
-          fileSystem,
-          base,
-          item.rel,
-          symlinkTargetPaths[entry]!,
-          overwrite: overwrite,
-          entry: entry,
-        );
-      } else {
-        await _extractFile(
-          fileSystem,
-          reader,
-          entry,
-          item.rel,
-          base,
-          overwrite: overwrite,
-          password: password,
-        );
-      }
-    }
+    await body(reader);
   } catch (e, s) {
     error = e;
     stackTrace = s;
@@ -142,6 +41,188 @@ Future<void> _extractZip(
   }
   if (error != null) {
     Error.throwWithStackTrace(error, stackTrace ?? StackTrace.current);
+  }
+}
+
+Future<void> _extractZip(
+  FileSystem fileSystem,
+  Path zipPath,
+  Path destinationDirectory, {
+  bool overwrite = false,
+  bool allowSymlinks = false,
+  String? password,
+  int? maxEntries,
+  int? maxTotalUncompressedBytes,
+}) async {
+  final target = await _prepareExtractDestination(
+    fileSystem,
+    destinationDirectory,
+    maxEntries: maxEntries,
+    maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+  );
+  await _withOwnedZipReader(
+    () => openZipReader(fileSystem, zipPath),
+    (reader) => _extractWithReader(
+      fileSystem,
+      reader,
+      target.base,
+      target.baseMeta,
+      overwrite: overwrite,
+      allowSymlinks: allowSymlinks,
+      password: password,
+      maxEntries: maxEntries,
+      maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+    ),
+  );
+}
+
+Future<void> _extractZipParts(
+  FileSystem fileSystem,
+  List<Path> zipPaths,
+  Path destinationDirectory, {
+  bool overwrite = false,
+  bool allowSymlinks = false,
+  String? password,
+  int? maxEntries,
+  int? maxTotalUncompressedBytes,
+}) async {
+  if (zipPaths.isEmpty) {
+    throw ArgumentError.value(zipPaths, 'zipPaths', 'must not be empty');
+  }
+  final target = await _prepareExtractDestination(
+    fileSystem,
+    destinationDirectory,
+    maxEntries: maxEntries,
+    maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+  );
+  final parts = List<Path>.of(zipPaths);
+  await _withOwnedZipReader(
+    () => _openZipReaderParts(fileSystem, parts),
+    (reader) => _extractWithReader(
+      fileSystem,
+      reader,
+      target.base,
+      target.baseMeta,
+      overwrite: overwrite,
+      allowSymlinks: allowSymlinks,
+      password: password,
+      maxEntries: maxEntries,
+      maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+    ),
+  );
+}
+
+Future<void> _extractWithReader(
+  FileSystem fileSystem,
+  ZipReader reader,
+  Path base,
+  FileMetadata? baseMeta, {
+  required bool overwrite,
+  required bool allowSymlinks,
+  required String? password,
+  required int? maxEntries,
+  required int? maxTotalUncompressedBytes,
+}) async {
+  final paths = reader.safeEntryPaths();
+  _checkExtractLimits(reader, maxEntries, maxTotalUncompressedBytes);
+
+  final items = <({ZipEntry entry, String rel, bool isDir})>[
+    for (final entry in reader.entries)
+      (
+        entry: entry,
+        rel: _entryBaseRel(paths[entry]!),
+        isDir: entry.isDirectory && !entry.isSymlink,
+      ),
+  ];
+
+  if (fileSystem.path.style == p.Style.windows) {
+    for (final item in items) {
+      _validateWindowsRel(item.rel, item.entry);
+    }
+    _checkCaseInsensitiveConflicts(items);
+  }
+
+  final symlinkTargetPaths = <ZipEntry, Path>{};
+  final symlinkEntries = <ZipEntry>[
+    for (final item in items)
+      if (item.entry.isSymlink) item.entry,
+  ];
+  if (symlinkEntries.isNotEmpty) {
+    if (!allowSymlinks) {
+      throw ZipException(
+        'ZIP archive contains symbolic link entries',
+        entryName: symlinkEntries.first.name,
+      );
+    }
+    if (!fileSystem.supportsLink) {
+      throw UnsupportedError('Symbolic links are not supported');
+    }
+    for (final entry in symlinkEntries) {
+      final normalized = paths[entry]!;
+      if (normalized.endsWith('/')) {
+        throw _extractError('Symbolic link entry must not end with "/"', entry);
+      }
+      if (entry.uncompressedSize > _maxSymlinkTargetBytes) {
+        throw _extractError('Symbolic link target is too large', entry);
+      }
+      final bytes = await reader.readBytes(entry, password: password);
+      final target = _decodeSymlinkTarget(bytes, entry);
+      final linkPath = base.resolve(_entryBaseRel(normalized));
+      final targetPath = _validateSymlinkTarget(
+        fileSystem.path,
+        base,
+        linkPath,
+        target,
+        entry,
+      );
+      symlinkTargetPaths[entry] = targetPath;
+    }
+  }
+
+  if (baseMeta != null) {
+    for (final item in items) {
+      await _preflightExistingTarget(
+        fileSystem,
+        base,
+        item.rel,
+        item.entry,
+        overwrite: overwrite,
+      );
+    }
+  }
+
+  if (baseMeta == null) {
+    await fileSystem.createDirectories(base);
+    final created = await fileSystem.metadataOrNull(base, followLinks: false);
+    if (created == null || created.isSymlink || !created.isDirectory) {
+      throw ZipException('Destination directory could not be created safely');
+    }
+  }
+
+  for (final item in items) {
+    final entry = item.entry;
+    if (item.isDir) {
+      await _ensureSafeDirectories(fileSystem, base, item.rel, entry);
+    } else if (entry.isSymlink) {
+      await _extractSymlink(
+        fileSystem,
+        base,
+        item.rel,
+        symlinkTargetPaths[entry]!,
+        overwrite: overwrite,
+        entry: entry,
+      );
+    } else {
+      await _extractFile(
+        fileSystem,
+        reader,
+        entry,
+        item.rel,
+        base,
+        overwrite: overwrite,
+        password: password,
+      );
+    }
   }
 }
 

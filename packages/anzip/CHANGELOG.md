@@ -1,5 +1,7 @@
 ## 3.9.0
 
+- `ZipStreamReader` now streams non-encrypted `Store` entries with a signed data descriptor (`PK\x07\x08`, including ZIP64 64-bit descriptors), locating the descriptor by self-consistent size fields and verifying CRC32 and sizes. Skipping such entries is supported without CRC verification; unsigned Store descriptors and encrypted Store descriptors remain unsupported and throw `ZipException`.
+
 - Added `ZipStreamReader.fromParts(List<AsyncSource> parts, {bool closeInput = true, String? password})` for sequential streaming over multiple ordered part sources (byte-split or multi-volume output) as one continuous stream: local headers, data, and descriptors can cross part boundaries, optional leading `PK\x07\x08` spanning markers are skipped once, empty parts are skipped, and `closeInput` closes or leaves open all parts per the existing reader contract.
 
 ## 3.8.0

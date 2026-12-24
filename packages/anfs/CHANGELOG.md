@@ -1,6 +1,6 @@
 ## 0.7.0
 
-- Added `extractZip` (top-level and `FileSystem` extension) for safe, streaming single-disk extraction through `FileSystem`: upfront path/conflict validation via `ZipReader.safeEntryPaths()`, symlink policy and link-target containment checks (`allowSymlinks`), `overwrite` control, Windows-specific name/case checks, optional `maxEntries`/`maxTotalUncompressedBytes` limits, and temporary-file replacement so failed entries do not corrupt existing files. Requires `anzip ^3.8.0`.
+- Added `extractZip` (top-level and `FileSystem` extension) for safe, streaming extraction through `FileSystem`, plus `extractZipParts` for ordered multi-part archives: upfront path/conflict validation via `ZipReader.safeEntryPaths()`, symlink policy and link-target containment checks (`allowSymlinks`), `overwrite` control, Windows-specific name/case checks, optional `maxEntries`/`maxTotalUncompressedBytes` limits, and temporary-file replacement so failed entries do not corrupt existing files. Requires `anzip ^3.8.0`.
 
 ## 0.6.0
 

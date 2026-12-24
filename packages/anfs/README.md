@@ -285,9 +285,15 @@ await extractZip(
 - `overwrite: false` also allows existing real directories at directory
   entries. Type mismatches (existing directory vs file/link target, or existing
   file/link at a directory target) are rejected even with `overwrite: true`.
-- Only single-disk archives are supported; multi-part archives can be read via
-  `openZipParts` / `ZipReader.openParts` (or streamed sequentially with
-  `ZipStreamReader.fromParts` from `anzip`). On Windows-style path contexts,
+- `extractZip` supports single-disk archives. For multi-part archives ordered
+  from disk 0 (`.z01`, ..., final `.zip` containing EOCD), call
+  `extractZipParts(fs, partPaths, destinationDirectory, ...)` or
+  `fs.extractZipParts(partPaths, destinationDirectory, ...)` with the same
+  options and preflight guarantees as `extractZip`: `partPaths` must be a
+  non-empty list (else `ArgumentError`) of non-empty part files, parts are
+  closed automatically on completion, failure, or open/parse error, and entry
+  data or local headers may cross parts transparently. Multi-part views can
+  also be opened with `openZipParts` / `ZipReader.openParts`. On Windows-style path contexts,
   case-folded path conflicts, `:` characters, reserved device names, and
   trailing dots/spaces are also rejected. `mtime` and Unix permission bits are
   not restored. On backends without random access, the ZIP bytes are buffered
@@ -415,8 +421,9 @@ sink, or handle, or writing through a read-only handle, throws `StateError`.
 - `ZipFileSystem` is read-only; mutating methods throw
   `FileSystemException`, and `openReadOnly` / `openReadWrite` are not
   available. Multi-part readers and views are read-only; `updateZip` and
-  `extractZip` only support single-disk archive files (`extractZip` refuses
-  symlink entries unless `allowSymlinks: true` is passed, and never overwrites
+  `extractZip` only support single-disk archive files, while `extractZipParts`
+  supports multi-part input (`extractZip`/`extractZipParts` refuse symlink
+  entries unless `allowSymlinks: true` is passed, and never overwrite
   directories). Encryption writing is not supported, and ZIP writing uses
   `ZipWriter` directly over an `AsyncSink`.
 
