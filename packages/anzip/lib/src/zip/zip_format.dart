@@ -2,24 +2,25 @@ part of '../../anzip.dart';
 
 const int _signatureLocalHeader = 0x04034B50;
 const int _signatureDataDescriptor = 0x08074B50;
-const int _signatureCentralHeader = 0x02014B50;
-const int _signatureEndOfCentralDirectory = 0x06054B50;
-const int _signatureZip64EndOfCentralDirectory = 0x06064B50;
-const int _signatureZip64Locator = 0x07064B50;
+const int _signatureCentralHeader = zipSignatureCentralHeader;
+const int _signatureEndOfCentralDirectory = zipSignatureEndOfCentralDirectory;
+const int _signatureZip64EndOfCentralDirectory =
+    zipSignatureZip64EndOfCentralDirectory;
+const int _signatureZip64Locator = zipSignatureZip64Locator;
 
 const int _flagEncrypted = 0x0001;
 const int _flagDataDescriptor = 0x0008;
 const int _flagStrongEncryption = 0x0040;
 const int _flagUtf8 = 0x0800;
 
-const int _zip64ExtraId = 0x0001;
+const int _zip64ExtraId = zipZip64ExtraId;
 const int _zipAesExtraId = 0x9901;
-const int _maxUint16 = 0xFFFF;
-const int _maxUint32 = 0xFFFFFFFF;
-const int _maxSafeInteger = 0x1FFFFFFFFFFFFF; // 2^53 - 1
+const int _maxUint16 = zipMaxUint16;
+const int _maxUint32 = zipMaxUint32;
+const int _maxSafeInteger = zipMaxSafeInteger; // 2^53 - 1
 
 const int _versionDefault = 20;
-const int _versionZip64 = 45;
+const int _versionZip64 = zipVersionZip64;
 const int _versionAes = 51;
 const int _versionMadeByUnix = 0x031E;
 
@@ -53,72 +54,25 @@ int _readUint64(Uint8List data, int offset) {
   return low + high * 0x100000000;
 }
 
-void _writeUint16(BytesBuilder out, int value) {
-  if (value < 0 || value > _maxUint16) {
-    throw RangeError.range(value, 0, _maxUint16);
-  }
-  out.addByte(value & 0xFF);
-  out.addByte((value >>> 8) & 0xFF);
-}
+void _writeUint16(BytesBuilder out, int value) => writeZipUint16(out, value);
 
-void _writeUint32(BytesBuilder out, int value) {
-  if (value < 0 || value > _maxUint32) {
-    throw RangeError.range(value, 0, _maxUint32);
-  }
-  out.addByte(value & 0xFF);
-  out.addByte((value >>> 8) & 0xFF);
-  out.addByte((value >>> 16) & 0xFF);
-  out.addByte((value >>> 24) & 0xFF);
-}
+void _writeUint32(BytesBuilder out, int value) => writeZipUint32(out, value);
 
-void _writeUint64(BytesBuilder out, int value) {
-  if (value < 0 || value > _maxSafeInteger) {
-    throw ZipException('ZIP64 value exceeds the supported integer range');
-  }
-  final low = value % 0x100000000;
-  final high = value ~/ 0x100000000;
-  _writeUint32(out, low);
-  _writeUint32(out, high);
-}
+void _writeUint64(BytesBuilder out, int value) => writeZipUint64(out, value);
 
 Uint8List _buildZip64Extra({
   int? uncompressedSize,
   int? compressedSize,
   int? localHeaderOffset,
   int? diskNumber,
-}) {
-  if (uncompressedSize == null &&
-      compressedSize == null &&
-      localHeaderOffset == null &&
-      diskNumber == null) {
-    return Uint8List(0);
-  }
-  final data = BytesBuilder(copy: false);
-  if (uncompressedSize != null) _writeUint64(data, uncompressedSize);
-  if (compressedSize != null) _writeUint64(data, compressedSize);
-  if (localHeaderOffset != null) _writeUint64(data, localHeaderOffset);
-  if (diskNumber != null) _writeUint32(data, diskNumber);
-  final payload = data.takeBytes();
-  final result = BytesBuilder(copy: false);
-  _writeUint16(result, _zip64ExtraId);
-  _writeUint16(result, payload.length);
-  result.add(payload);
-  return result.takeBytes();
-}
+}) => buildZip64Extra(
+  uncompressedSize: uncompressedSize,
+  compressedSize: compressedSize,
+  localHeaderOffset: localHeaderOffset,
+  diskNumber: diskNumber,
+);
 
-Uint8List _concatBytes(List<Uint8List> parts) {
-  var total = 0;
-  for (final part in parts) {
-    total += part.length;
-  }
-  final result = Uint8List(total);
-  var offset = 0;
-  for (final part in parts) {
-    result.setAll(offset, part);
-    offset += part.length;
-  }
-  return result;
-}
+Uint8List _concatBytes(List<Uint8List> parts) => concatZipBytes(parts);
 
 final class _WrittenEntry {
   _WrittenEntry({
@@ -192,59 +146,24 @@ Uint8List _encodeLocalHeader({
   return out.takeBytes();
 }
 
-Uint8List _encodeCentralHeader(_WrittenEntry entry) {
-  final zip64Offset = entry.localHeaderOffset >= _maxUint32;
-  final diskSentinel = entry.diskNumber >= _maxUint16;
-  final zip64Extra = _buildZip64Extra(
-    uncompressedSize: entry.zip64Sizes ? entry.uncompressedSize : null,
-    compressedSize: entry.zip64Sizes ? entry.compressedSize : null,
-    localHeaderOffset: zip64Offset ? entry.localHeaderOffset : null,
-    diskNumber: diskSentinel ? entry.diskNumber : null,
-  );
-  final extra = _concatBytes(<Uint8List>[zip64Extra, entry.userExtra]);
-  if (extra.length > _maxUint16) {
-    throw ZipException('Central extra field exceeds 65535 bytes');
-  }
-  final compressed = entry.zip64Sizes ? _maxUint32 : entry.compressedSize;
-  final uncompressed = entry.zip64Sizes ? _maxUint32 : entry.uncompressedSize;
-  final localOffset = zip64Offset ? _maxUint32 : entry.localHeaderOffset;
-  if (!entry.zip64Sizes &&
-      (entry.compressedSize > _maxUint32 ||
-          entry.uncompressedSize > _maxUint32)) {
-    throw ZipException('Entry size exceeds the 32-bit ZIP limit');
-  }
-  if (entry.nameBytes.length > _maxUint16 ||
-      entry.commentBytes.length > _maxUint16) {
-    throw ZipException('Entry name or comment exceeds 65535 bytes');
-  }
-  final out = BytesBuilder(copy: false);
-  _writeUint32(out, _signatureCentralHeader);
-  _writeUint16(out, entry.versionMadeBy);
-  final centralVersionNeeded =
-      (zip64Offset || entry.zip64Sizes || diskSentinel) &&
-          entry.versionNeeded < _versionZip64
-      ? _versionZip64
-      : entry.versionNeeded;
-  _writeUint16(out, centralVersionNeeded);
-  _writeUint16(out, entry.flags);
-  _writeUint16(out, entry.method);
-  _writeUint16(out, entry.dosDateTime & 0xFFFF);
-  _writeUint16(out, (entry.dosDateTime >>> 16) & 0xFFFF);
-  _writeUint32(out, entry.crc32);
-  _writeUint32(out, compressed);
-  _writeUint32(out, uncompressed);
-  _writeUint16(out, entry.nameBytes.length);
-  _writeUint16(out, extra.length);
-  _writeUint16(out, entry.commentBytes.length);
-  _writeUint16(out, diskSentinel ? _maxUint16 : entry.diskNumber);
-  _writeUint16(out, entry.internalAttributes);
-  _writeUint32(out, entry.externalAttributes);
-  _writeUint32(out, localOffset);
-  out.add(entry.nameBytes);
-  out.add(extra);
-  out.add(entry.commentBytes);
-  return out.takeBytes();
-}
+Uint8List _encodeCentralHeader(_WrittenEntry entry) => encodeCentralHeader(
+  nameBytes: entry.nameBytes,
+  commentBytes: entry.commentBytes,
+  userExtra: entry.userExtra,
+  flags: entry.flags,
+  method: entry.method,
+  dosDateTime: entry.dosDateTime,
+  crc32: entry.crc32,
+  compressedSize: entry.compressedSize,
+  uncompressedSize: entry.uncompressedSize,
+  localHeaderOffset: entry.localHeaderOffset,
+  versionMadeBy: entry.versionMadeBy,
+  versionNeeded: entry.versionNeeded,
+  externalAttributes: entry.externalAttributes,
+  internalAttributes: entry.internalAttributes,
+  zip64Sizes: entry.zip64Sizes,
+  diskNumber: entry.diskNumber,
+);
 
 Uint8List _encodeDataDescriptor({
   required int crc32,
@@ -277,67 +196,16 @@ Uint8List _encodeEndRecords({
   int? diskWithZip64,
   int? zip64OffsetInDisk,
   int? totalDisks,
-}) {
-  if (commentBytes.length > _maxUint16) {
-    throw ZipException('Archive comment exceeds 65535 bytes');
-  }
-  final out = BytesBuilder(copy: false);
-  final eocdDisk = diskNumber > _maxUint16 ? _maxUint16 : diskNumber;
-  final eocdCdDisk = centralDirectoryDisk > _maxUint16
-      ? _maxUint16
-      : centralDirectoryDisk;
-  final entriesOnCurrentDisk = entriesOnDisk ?? entryCount;
-  if (zip64) {
-    _writeUint32(out, _signatureZip64EndOfCentralDirectory);
-    _writeUint64(out, 44);
-    _writeUint16(out, _versionZip64);
-    _writeUint16(out, _versionZip64);
-    _writeUint32(out, diskNumber);
-    _writeUint32(out, centralDirectoryDisk);
-    _writeUint64(out, entriesOnCurrentDisk);
-    _writeUint64(out, entryCount);
-    _writeUint64(out, centralDirectorySize);
-    _writeUint64(out, centralDirectoryOffset);
-
-    _writeUint32(out, _signatureZip64Locator);
-    _writeUint32(out, diskWithZip64 ?? diskNumber);
-    _writeUint64(
-      out,
-      zip64OffsetInDisk ?? (centralDirectoryOffset + centralDirectorySize),
-    );
-    _writeUint32(out, totalDisks ?? 1);
-
-    _writeUint32(out, _signatureEndOfCentralDirectory);
-    _writeUint16(out, eocdDisk);
-    _writeUint16(out, eocdCdDisk);
-    _writeUint16(out, _maxUint16);
-    _writeUint16(out, _maxUint16);
-    _writeUint32(out, _maxUint32);
-    _writeUint32(out, _maxUint32);
-    _writeUint16(out, commentBytes.length);
-    out.add(commentBytes);
-    return out.takeBytes();
-  }
-  if (entryCount >= _maxUint16) {
-    throw ZipException('Entry count requires ZIP64');
-  }
-  if (centralDirectoryOffset >= _maxUint32 ||
-      centralDirectorySize >= _maxUint32) {
-    throw ZipException('Central directory requires ZIP64');
-  }
-  if (diskNumber >= _maxUint16 ||
-      centralDirectoryDisk >= _maxUint16 ||
-      entriesOnCurrentDisk >= _maxUint16) {
-    throw ZipException('Multi-disk directory fields require ZIP64');
-  }
-  _writeUint32(out, _signatureEndOfCentralDirectory);
-  _writeUint16(out, diskNumber);
-  _writeUint16(out, centralDirectoryDisk);
-  _writeUint16(out, entriesOnCurrentDisk);
-  _writeUint16(out, entryCount);
-  _writeUint32(out, centralDirectorySize);
-  _writeUint32(out, centralDirectoryOffset);
-  _writeUint16(out, commentBytes.length);
-  out.add(commentBytes);
-  return out.takeBytes();
-}
+}) => encodeEndRecords(
+  entryCount: entryCount,
+  centralDirectoryOffset: centralDirectoryOffset,
+  centralDirectorySize: centralDirectorySize,
+  zip64: zip64,
+  commentBytes: commentBytes,
+  diskNumber: diskNumber,
+  centralDirectoryDisk: centralDirectoryDisk,
+  entriesOnDisk: entriesOnDisk,
+  diskWithZip64: diskWithZip64,
+  zip64OffsetInDisk: zip64OffsetInDisk,
+  totalDisks: totalDisks,
+);

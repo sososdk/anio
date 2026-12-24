@@ -1010,19 +1010,12 @@ final class ZipWriter with CloseGuard {
     required bool zip64Sizes,
     required int localHeaderOffset,
     int diskNumber = 0,
-  }) {
-    var extraLength = userExtra.length;
-    var zip64PayloadLength = 0;
-    if (zip64Sizes) zip64PayloadLength += 16;
-    if (localHeaderOffset >= _maxUint32) zip64PayloadLength += 8;
-    if (diskNumber >= _maxUint16) zip64PayloadLength += 4;
-    if (zip64PayloadLength > 0) {
-      extraLength += 4 + zip64PayloadLength;
-    }
-    if (extraLength > _maxUint16) {
-      throw ZipException('Extra field exceeds 65535 bytes');
-    }
-  }
+  }) => checkCentralExtraLength(
+    userExtra,
+    zip64Sizes: zip64Sizes,
+    localHeaderOffset: localHeaderOffset,
+    diskNumber: diskNumber,
+  );
 
   void _throwIfFailed() {
     if (_failure != null) {

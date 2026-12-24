@@ -19,6 +19,8 @@ import 'src/compress/compression_engine.dart';
 import 'src/compress/inflate.dart';
 import 'src/crc32.dart';
 import 'src/zip/aes_ctr_counter.dart';
+import 'src/zip/zip_exception.dart';
+import 'src/zip/zip_format_encoding.dart';
 
 import 'package:pointycastle/api.dart' show KeyParameter;
 import 'package:pointycastle/block/aes.dart' show AESEngine;
@@ -27,6 +29,8 @@ import 'package:pointycastle/key_derivators/api.dart' show Pbkdf2Parameters;
 import 'package:pointycastle/key_derivators/pbkdf2.dart'
     show PBKDF2KeyDerivator;
 import 'package:pointycastle/macs/hmac.dart' show HMac;
+
+export 'src/zip/zip_exception.dart' show ZipException;
 
 part 'src/zip/zip_types.dart';
 part 'src/zip/zip_text.dart';
