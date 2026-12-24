@@ -1087,43 +1087,128 @@ void main() {
     },
   );
 
-  test('rejects unsupported Store descriptors and cleans up safely', () async {
-    final unsigned = _rawLocalArchive(
-      name: 'unsigned.bin',
-      data: utf8.encode('unsigned descriptor data'),
-      flags: 0x0008,
-      method: 0,
-    );
-    final destUnsigned = destPath.resolve('unsigned');
-    await expectLater(
-      extractZipStream(
-        fs,
-        _ChunkedSource(unsigned, chunkSize: 4),
-        destUnsigned,
-      ),
-      throwsA(isA<ZipException>()),
-    );
-    expect(await fs.exists(destUnsigned.resolve('unsigned.bin')), isFalse);
-    await _expectNoTmpFiles(fs, destUnsigned);
-
-    final encrypted = _rawLocalArchive(
-      name: 'encrypted.bin',
-      data: utf8.encode('encrypted store descriptor data'),
-      flags: 0x0009,
-      method: 0,
-    );
-    final destEncrypted = destPath.resolve('encrypted');
-    await expectLater(
-      extractZipStream(
-        fs,
-        _ChunkedSource(encrypted),
-        destEncrypted,
-        password: 'pw',
-      ),
-      throwsA(isA<ZipException>()),
-    );
-    expect(await fs.exists(destEncrypted), isFalse);
+  test('extracts unsigned Store data descriptors via stream', () async {
+    final payload = utf8.encode('unsigned descriptor data');
+    for (final zip64 in <bool>[false, true]) {
+      final signed = await _streamedArchive(zip64: zip64, (writer) async {
+        await writer.addSource(
+          'unsigned.bin',
+          _ChunkedSource(payload, chunkSize: 3),
+          compression: anzip.ZipCompression.store,
+        );
+      });
+      final sigOffset = _findSignature(signed, 0x08074B50);
+      expect(sigOffset, greaterThan(0));
+      final unsigned = Uint8List.fromList(<int>[
+        ...signed.sublist(0, sigOffset),
+        ...signed.sublist(sigOffset + 4),
+      ]);
+      final dest = destPath.resolve(zip64 ? 'unsigned-z64' : 'unsigned-32');
+      final source = _ChunkedSource(unsigned, chunkSize: 4);
+      await extractZipStream(fs, source, dest);
+      expect(await _readBytes(fs, dest.resolve('unsigned.bin')), payload);
+      expect(source.closed, isTrue);
+      await _expectNoTmpFiles(fs, dest);
+    }
   });
+
+  test(
+    'extracts encrypted Store descriptors and protects existing targets on failure',
+    () async {
+      final aesPayload = utf8.encode('aes store descriptor body');
+      final zcPayload = utf8.encode('zipcrypto store descriptor body');
+      final archive = await _streamedArchive((writer) async {
+        await writer.addSource(
+          'aes.bin',
+          _ChunkedSource(aesPayload, chunkSize: 5),
+          compression: anzip.ZipCompression.store,
+          encryption: const anzip.ZipEncryptionOptions(
+            password: 'store-pw',
+            encryption: anzip.ZipEncryption.winZipAes256,
+          ),
+        );
+        await writer.addSource(
+          'zc.bin',
+          _ChunkedSource(zcPayload, chunkSize: 3),
+          compression: anzip.ZipCompression.store,
+          encryption: const anzip.ZipEncryptionOptions(
+            password: 'store-pw',
+            encryption: anzip.ZipEncryption.zipCrypto,
+          ),
+        );
+      });
+      final dest = destPath.resolve('encrypted-ok');
+      await extractZipStream(
+        fs,
+        _ChunkedSource(archive, chunkSize: 7),
+        dest,
+        password: 'store-pw',
+      );
+      expect(await _readBytes(fs, dest.resolve('aes.bin')), aesPayload);
+      expect(await _readBytes(fs, dest.resolve('zc.bin')), zcPayload);
+      await _expectNoTmpFiles(fs, dest);
+
+      // Wrong password preserves pre-existing target and removes temp files.
+      final wrongDest = destPath.resolve('encrypted-wrong');
+      await fs.createDirectories(wrongDest);
+      await _writeBytes(
+        fs,
+        wrongDest.resolve('aes.bin'),
+        utf8.encode('KEEP-ME'),
+      );
+      final wrongSource = _ChunkedSource(archive, chunkSize: 11);
+      await expectLater(
+        extractZipStream(
+          fs,
+          wrongSource,
+          wrongDest,
+          overwrite: true,
+          password: 'wrong-pw',
+        ),
+        throwsA(isA<ZipException>()),
+      );
+      expect(
+        await _readBytes(fs, wrongDest.resolve('aes.bin')),
+        utf8.encode('KEEP-ME'),
+      );
+      expect(wrongSource.closed, isTrue);
+      await _expectNoTmpFiles(fs, wrongDest);
+
+      // Tampered AES tag before descriptor fails HMAC before replacing target.
+      final tampered = Uint8List.fromList(archive);
+      final zr = anzip.ZipReader.decodeBytes(archive);
+      final firstEntry = zr.entries.first;
+      final lh = firstEntry.localHeaderOffset;
+      final nameLen = tampered[lh + 26] | (tampered[lh + 27] << 8);
+      final extraLen = tampered[lh + 28] | (tampered[lh + 29] << 8);
+      final firstDataStart = lh + 30 + nameLen + extraLen;
+      final tagIndex = firstDataStart + firstEntry.compressedSize - 1;
+      await zr.close();
+      tampered[tagIndex] ^= 0x40;
+      final tamperDest = destPath.resolve('encrypted-tamper');
+      await fs.createDirectories(tamperDest);
+      await _writeBytes(
+        fs,
+        tamperDest.resolve('aes.bin'),
+        utf8.encode('KEEP2'),
+      );
+      await expectLater(
+        extractZipStream(
+          fs,
+          _ChunkedSource(tampered, chunkSize: 23),
+          tamperDest,
+          overwrite: true,
+          password: 'store-pw',
+        ),
+        throwsA(isA<ZipException>()),
+      );
+      expect(
+        await _readBytes(fs, tamperDest.resolve('aes.bin')),
+        utf8.encode('KEEP2'),
+      );
+      await _expectNoTmpFiles(fs, tamperDest);
+    },
+  );
 
   test(
     'accepts complete entries without central directory and stops at central signature',

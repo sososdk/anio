@@ -344,55 +344,38 @@ void main() {
     await r2.close();
   });
 
-  test(
-    'truncated and unsigned Store descriptors fail with ZipException',
-    () async {
-      final data = _patternData(80);
-      final fullDesc = _signedDescriptor32(data);
-      final rawArchive = _rawStoreDescriptorArchive(data, descriptor: fullDesc);
+  test('truncated Store descriptors fail with ZipException', () async {
+    final data = _patternData(80);
+    final fullDesc = _signedDescriptor32(data);
+    final rawArchive = _rawStoreDescriptorArchive(data, descriptor: fullDesc);
 
-      Future<void> expectFail(Uint8List bytes) async {
-        final r = ZipStreamReader(_ChunkedSource(bytes, chunkSize: 3));
-        await expectLater(() async {
-          while (true) {
-            final e = await r.nextEntry();
-            if (e == null) break;
-            await _readAll(e);
-          }
-        }(), throwsA(isA<ZipException>()));
-        await r.close();
-      }
+    Future<void> expectFail(Uint8List bytes) async {
+      final r = ZipStreamReader(_ChunkedSource(bytes, chunkSize: 3));
+      await expectLater(() async {
+        while (true) {
+          final e = await r.nextEntry();
+          if (e == null) break;
+          await _readAll(e);
+        }
+      }(), throwsA(isA<ZipException>()));
+      await r.close();
+    }
 
-      // No descriptor at all (just local header + data).
-      await expectFail(
-        Uint8List.sublistView(
-          rawArchive,
-          0,
-          rawArchive.length - fullDesc.length,
-        ),
-      );
-      // Half a descriptor.
-      await expectFail(
-        Uint8List.sublistView(rawArchive, 0, rawArchive.length - 8),
-      );
-      // Unsigned descriptor (strip the 4-byte signature).
-      final unsigned = Uint8List.sublistView(
-        rawArchive,
-        0,
-        rawArchive.length - fullDesc.length,
-      );
-      final unsignedArchive = BytesBuilder(copy: false)
-        ..add(unsigned)
-        ..add(fullDesc.sublist(4));
-      await expectFail(unsignedArchive.toBytes());
-      // Zero-data entry with truncated descriptor.
-      final emptyShort = _rawStoreDescriptorArchive(
-        const <int>[],
-        descriptor: fullDesc.sublist(0, 6),
-      );
-      await expectFail(emptyShort);
-    },
-  );
+    // No descriptor at all (just local header + data).
+    await expectFail(
+      Uint8List.sublistView(rawArchive, 0, rawArchive.length - fullDesc.length),
+    );
+    // Half a descriptor.
+    await expectFail(
+      Uint8List.sublistView(rawArchive, 0, rawArchive.length - 8),
+    );
+    // Zero-data entry with truncated descriptor.
+    final emptyShort = _rawStoreDescriptorArchive(
+      const <int>[],
+      descriptor: fullDesc.sublist(0, 6),
+    );
+    await expectFail(emptyShort);
+  });
 
   test(
     'skipping unread/partial Store descriptor entries resumes next entries',

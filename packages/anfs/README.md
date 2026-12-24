@@ -421,12 +421,15 @@ await extractZipStream(
   metered and verified too. The limit does not bound compressed input bytes or
   CPU time.
 - Only Store and Deflate entries supported by `ZipStreamReader` are accepted.
-  Signed Store data descriptors (`PK\x07\x08`, including ZIP64) are supported;
-  unsigned or encrypted Store descriptors, unsupported compression, and
-  malformed headers throw `ZipException`. The central directory is not read or
-  validated: a clean EOF or central-directory signature ends extraction, an
-  empty source is treated as an empty archive (the destination directory is
-  created), and trailing truncation after complete entries is not detected.
+  Store data descriptors (32-bit/ZIP64, signed or unsigned, non-encrypted or
+  ZipCrypto/WinZip AES encrypted) are supported and verified when read to EOF;
+  for a leading `0x08074B50` word, size-matching signed interpretation takes
+  priority and an unsigned-only matching layout throws `ZipException`.
+  Unsupported compression and malformed headers also throw `ZipException`. The central
+  directory is not read or validated: a clean EOF or central-directory
+  signature ends extraction, an empty source is treated as an empty archive
+  (the destination directory is created), and trailing truncation after
+  complete entries is not detected.
 - When `closeInput` is `true` (default), after argument validation the function
   owns the source and closes it on completion and on all failures, including
   destination preflight failures; a close failure after success is thrown,

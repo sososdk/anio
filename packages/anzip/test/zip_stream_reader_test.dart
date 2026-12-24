@@ -401,72 +401,85 @@ void main() {
     await eocdReader.close();
   });
 
-  test(
-    'rejects encrypted, unsupported, and encrypted stored descriptor entries',
-    () async {
-      final encrypted = _rawStoredArchive(
-        name: 'encrypted.txt',
-        data: utf8.encode('secret'),
-        flags: 0x0001,
-        method: 8,
-      );
-      final encryptedReader = ZipStreamReader(_ChunkedSource(encrypted));
-      await expectLater(
-        encryptedReader.nextEntry(),
-        throwsA(isA<ZipException>()),
-      );
-      await encryptedReader.close();
+  test('rejects unsupported and unauthenticated encryption headers', () async {
+    final encrypted = _rawStoredArchive(
+      name: 'encrypted.txt',
+      data: utf8.encode('secret'),
+      flags: 0x0001,
+      method: 8,
+    );
+    final encryptedReader = ZipStreamReader(_ChunkedSource(encrypted));
+    await expectLater(
+      encryptedReader.nextEntry(),
+      throwsA(isA<ZipException>()),
+    );
+    await encryptedReader.close();
 
-      final strong = _rawStoredArchive(
-        name: 'strong.txt',
-        data: utf8.encode('secret'),
-        flags: 0x0040,
-      );
-      final strongReader = ZipStreamReader(_ChunkedSource(strong));
-      await expectLater(strongReader.nextEntry(), throwsA(isA<ZipException>()));
-      await strongReader.close();
+    final strong = _rawStoredArchive(
+      name: 'strong.txt',
+      data: utf8.encode('secret'),
+      flags: 0x0040,
+    );
+    final strongReader = ZipStreamReader(_ChunkedSource(strong));
+    await expectLater(strongReader.nextEntry(), throwsA(isA<ZipException>()));
+    await strongReader.close();
 
-      final unknown = _rawStoredArchive(
-        name: 'unknown.bin',
-        data: const <int>[1, 2, 3],
-        method: 12,
-      );
-      final unknownReader = ZipStreamReader(_ChunkedSource(unknown));
-      await expectLater(
-        unknownReader.nextEntry(),
-        throwsA(isA<ZipException>()),
-      );
-      await unknownReader.close();
+    final unknown = _rawStoredArchive(
+      name: 'unknown.bin',
+      data: const <int>[1, 2, 3],
+      method: 12,
+    );
+    final unknownReader = ZipStreamReader(_ChunkedSource(unknown));
+    await expectLater(unknownReader.nextEntry(), throwsA(isA<ZipException>()));
+    await unknownReader.close();
+  });
 
-      for (final encryption in const <ZipEncryption>[
-        ZipEncryption.zipCrypto,
-        ZipEncryption.winZipAes256,
-      ]) {
+  test('reads ZipWriter encrypted Store descriptors with password', () async {
+    const payload = 'encrypted stored descriptor content';
+    for (final encryption in const <ZipEncryption>[
+      ZipEncryption.zipCrypto,
+      ZipEncryption.winZipAes128,
+      ZipEncryption.winZipAes192,
+      ZipEncryption.winZipAes256,
+    ]) {
+      for (final chunkSize in const <int>[1, 7, 16384]) {
         final sink = _StreamSink();
         final writer = ZipWriter(sink);
         await writer.addSource(
           'encrypted-stored.bin',
-          _ChunkedSource(utf8.encode('encrypted stored descriptor content')),
+          _ChunkedSource(utf8.encode(payload)),
           compression: ZipCompression.store,
           encryption: ZipEncryptionOptions(
             password: 'store-pw',
             encryption: encryption,
           ),
         );
+        await writer.addBytes('after.txt', utf8.encode('after'));
         await writer.close();
-        final archive = sink.takeBytes();
-        final storedDescriptorReader = ZipStreamReader(
-          _ChunkedSource(archive),
+        final reader = ZipStreamReader(
+          _ChunkedSource(sink.takeBytes(), chunkSize: chunkSize),
           password: 'store-pw',
         );
-        await expectLater(
-          storedDescriptorReader.nextEntry(),
-          throwsA(isA<ZipException>()),
-        );
-        await storedDescriptorReader.close();
+        try {
+          final entry = await reader.nextEntry();
+          expect(entry, isNotNull);
+          expect(entry!.name, 'encrypted-stored.bin');
+          expect(entry.compression, ZipCompression.store);
+          expect(entry.hasDataDescriptor, isTrue);
+          expect(entry.isEncrypted, isTrue);
+          expect(await readAll(entry), utf8.encode(payload));
+          expect(entry.uncompressedSize, payload.length);
+          expect(entry.compressedSize, isNotNull);
+          final after = await reader.nextEntry();
+          expect(after!.name, 'after.txt');
+          expect(await readAll(after), utf8.encode('after'));
+          expect(await reader.nextEntry(), isNull);
+        } finally {
+          await reader.close();
+        }
       }
-    },
-  );
+    }
+  });
 
   test('verifies CRC and detects size or data errors', () async {
     final archive = _rawStoredArchive(

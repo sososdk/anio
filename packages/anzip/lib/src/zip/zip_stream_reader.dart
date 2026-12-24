@@ -26,17 +26,23 @@ int _readZip64Value(
 /// available: entry comments, external attributes, symbolic-link attributes,
 /// and the archive comment are not exposed.
 ///
-/// Store entries must contain their sizes in the local header, or may use a
-/// signed data descriptor (`PK\x07\x08`, general purpose bit 3) which is
-/// located by scanning for a self-consistent descriptor. Deflate entries may
-/// use a data descriptor decoded with the pure Dart inflater so the bytes after
-/// the compressed stream can be recovered. Store data descriptors without a
-/// signature cannot be located reliably in an uncompressed sequential stream
-/// and fail with [ZipException] during reads (adversarial payloads that mimic
-/// a valid descriptor's size fields are caught by CRC verification on read;
-/// skipping entries deliberately does not verify CRC, so such fake descriptors
-/// could be accepted during a skip). Encrypted Store entries with data descriptors are
-/// not supported. Other unsupported compression methods are rejected.
+/// Store entries must contain their sizes in the local header or use a data
+/// descriptor (general purpose bit 3), with or without a `PK\x07\x08` signature.
+/// Non-encrypted Store descriptors and ZipCrypto/WinZip AES Store descriptors
+/// are located by scanning for self-consistent size fields (encrypted descriptor
+/// sizes include encryption header overhead and AES authentication trailers).
+/// If the first word `0x08074B50` can be a signature or an unsigned CRC32, a
+/// size-matching signed descriptor takes priority; otherwise a size-matching
+/// unsigned layout at that offset throws [ZipException]. Deflate entries may
+/// use a data descriptor decoded with the pure Dart inflater so bytes after the
+/// compressed stream can be recovered. Other compression methods are rejected.
+///
+/// Because Store descriptors are located by self-consistent size fields, an
+/// adversarial payload containing fake self-consistent size words could mimic
+/// a descriptor boundary: CRC32, AES HMAC, and size checks catch this on reads,
+/// but skipping entries deliberately does not verify CRC or HMAC tags so fake
+/// candidates could be accepted during a skip. Use [ZipReader] with central
+/// directory metadata for fully untrusted archives.
 ///
 /// Encrypted entries can be decrypted by passing [password] (UTF-8 encoded;
 /// an empty string is a valid empty password). ZipCrypto and WinZip AES
@@ -314,14 +320,6 @@ final class ZipStreamReader with CloseGuard {
         offset: headerOffset,
       );
     }
-    if (hasDataDescriptor &&
-        compression == ZipCompression.store &&
-        isEncrypted) {
-      throw ZipException(
-        'Encrypted stored entries with data descriptors are not supported',
-        offset: headerOffset,
-      );
-    }
 
     int? knownCrc;
     int? knownCompressed;
@@ -547,9 +545,12 @@ final class ZipStreamReader with CloseGuard {
 /// have not started will fail.
 /// Deflate data descriptor entries use the pure Dart inflater. Descriptors use
 /// 64-bit sizes when the local header contains a ZIP64 sentinel or ZIP64 extra
-/// record, and 32-bit sizes otherwise. Store data descriptors must carry the
-/// `PK\x07\x08` signature; unsigned or encrypted Store descriptors are not
-/// supported.
+/// record, and 32-bit sizes otherwise. Store data descriptors may be signed
+/// (`PK\x07\x08`) or unsigned, and encrypted (ZipCrypto/WinZip AES) or
+/// non-encrypted. For encrypted entries, descriptor `compressedSize` includes
+/// encryption header overhead and authentication trailers. If `0x08074B50`
+/// could be either signature or unsigned CRC32, size-matching signed layouts
+/// take priority; an unsigned-only size match at that word is rejected.
 final class ZipStreamEntry with CloseGuard implements AsyncSource {
   ZipStreamEntry._({
     required this._reader,
@@ -723,121 +724,194 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
   }
 
   Future<bool> _produceStoreDescriptor() async {
-    final stoppedForOutput = await _scanStoreDescriptor(
-      verify: true,
-      consumeData: (count) {
-        _acceptDescriptorOutput(_input.take(count));
-        return _output.length >= _readChunkSize;
-      },
-    );
+    final stoppedForOutput = await _scanStoreDescriptor(produceOutput: true);
     if (stoppedForOutput) return true;
     _finished = true;
     return _output.isNotEmpty;
   }
 
   Future<void> _drainStoreDescriptor() async {
-    await _scanStoreDescriptor(
-      verify: false,
-      consumeData: (count) {
-        _input.discard(count);
-        return false;
-      },
-    );
+    await _scanStoreDescriptor(produceOutput: false);
   }
 
-  /// Locates the next self-consistent signed Store data descriptor and consumes
-  /// it, returning `false`; returns `true` early if [consumeData] asks to stop
-  /// once enough data has been produced.
-  Future<bool> _scanStoreDescriptor({
-    required bool verify,
-    required bool Function(int count) consumeData,
-  }) async {
-    final descLen = _header.isZip64 ? 24 : 16;
+  /// Locates the next self-consistent Store data descriptor (signed or unsigned)
+  /// and consumes it, returning `false`; returns `true` early when producing
+  /// output once enough ordinary data bytes have been buffered.
+  ///
+  /// A candidate commits once its size fields match the position-dependent
+  /// expected values. Read paths verify AES authentication tags (when present),
+  /// CRC32 (when applicable), and descriptor sizes; skip paths deliberately do
+  /// not verify CRC32 or authentication tags.
+  Future<bool> _scanStoreDescriptor({required bool produceOutput}) async {
+    final signedLen = _header.isZip64 ? 24 : 16;
+    final unsignedLen = _header.isZip64 ? 20 : 12;
+    final sizeBytes = _header.isZip64 ? 8 : 4;
+    final keepTail = signedLen + _header.trailerOverhead;
+    final headerOverhead = _header.headerOverhead;
+    final trailerOverhead = _header.trailerOverhead;
     var dataLength = _produced;
 
-    bool consume(int count) {
-      if (count <= 0) return false;
-      final stop = consumeData(count);
-      dataLength += count;
-      return stop;
+    int? readSize(Uint8List window, int offset) {
+      try {
+        return _header.isZip64
+            ? _readUint64(window, offset)
+            : _readUint32(window, offset);
+      } on ZipException {
+        return null;
+      }
+    }
+
+    bool sizesMatch(
+      Uint8List window,
+      int start,
+      int sizeBase, {
+      required int expectedCompressed,
+      required int expectedUncompressed,
+    }) {
+      final compressedOffset = start + sizeBase;
+      final uncompressedOffset = compressedOffset + sizeBytes;
+      final compressed = readSize(window, compressedOffset);
+      final uncompressed = readSize(window, uncompressedOffset);
+      return compressed != null &&
+          uncompressed != null &&
+          compressed == expectedCompressed &&
+          uncompressed == expectedUncompressed;
+    }
+
+    Future<bool> consumeOrdinary(int count) async {
+      var remaining = count;
+      while (remaining > 0) {
+        final step = remaining < _readChunkSize ? remaining : _readChunkSize;
+        if (!produceOutput) {
+          _input.discard(step);
+        } else {
+          final bytes = _input.take(step);
+          if (_header.isEncrypted) {
+            _header.decryptor!.decrypt(bytes, 0, bytes.length);
+          }
+          if (_header.verifyCrc) _crc.add(bytes);
+          _produced += bytes.length;
+          _output.writeBytes(bytes);
+        }
+        dataLength += step;
+        remaining -= step;
+        if (produceOutput && _output.length >= _readChunkSize) return true;
+      }
+      return false;
+    }
+
+    Future<void> commitCandidate(
+      int index,
+      int expectedCompressed,
+      int expectedUncompressed,
+    ) async {
+      final plainLength = index - trailerOverhead;
+      if (!produceOutput) {
+        _input.discard(index);
+        dataLength += plainLength;
+      } else {
+        final raw = _input.take(index);
+        final plain = Uint8List.sublistView(raw, 0, plainLength);
+        if (_header.isEncrypted && plainLength > 0) {
+          _header.decryptor!.decrypt(plain, 0, plainLength);
+        }
+        if (trailerOverhead > 0) {
+          final tag = Uint8List.sublistView(raw, plainLength, index);
+          if (!_header.decryptor!.verifyTag(tag)) {
+            throw ZipException(
+              'Encrypted entry authentication failed',
+              entryName: name,
+              offset: _input.position,
+            );
+          }
+        }
+        if (_header.verifyCrc && plainLength > 0) _crc.add(plain);
+        _produced += plainLength;
+        dataLength += plainLength;
+        if (plainLength > 0) _output.writeBytes(plain);
+      }
+      await _readDescriptor(
+        verify: produceOutput,
+        verifyCrc: _header.verifyCrc,
+        expectedCrc: _crc.value,
+        expectedCompressedSize: expectedCompressed,
+        expectedUncompressedSize: expectedUncompressed,
+      );
     }
 
     while (true) {
-      if (_input.bufferedLength < 4) {
-        await _input.ensure(4);
-      }
       final avail = _input.bufferedLength;
-      if (avail == 0) {
-        throw ZipException(
-          'Truncated data descriptor',
-          entryName: name,
-          offset: _input.position,
-        );
-      }
-      final searchLimit = avail >= 4 ? avail - 3 : 0;
-      final index = _input.findSignature(searchLimit);
-      if (index < 0) {
-        if (_input.eof) {
-          throw ZipException(
-            'Truncated data descriptor',
-            entryName: name,
-            offset: _input.position,
-          );
+      if (avail >= 4) {
+        final window = _input.peek(avail);
+        for (var i = 0; i + 4 <= avail; i++) {
+          final expectedUncompressed = dataLength + i - trailerOverhead;
+          final expectedCompressed = headerOverhead + dataLength + i;
+          if (_readUint32(window, i) == _signatureDataDescriptor) {
+            if (i >= trailerOverhead && i + signedLen <= avail) {
+              if (sizesMatch(
+                window,
+                i,
+                8,
+                expectedCompressed: expectedCompressed,
+                expectedUncompressed: expectedUncompressed,
+              )) {
+                await commitCandidate(
+                  i,
+                  expectedCompressed,
+                  expectedUncompressed,
+                );
+                return false;
+              }
+              // Complete signed candidate did not match. Only now compare the
+              // unsigned layout (avoid misclassifying a partial signed record).
+              if (i + unsignedLen <= avail &&
+                  sizesMatch(
+                    window,
+                    i,
+                    4,
+                    expectedCompressed: expectedCompressed,
+                    expectedUncompressed: expectedUncompressed,
+                  )) {
+                throw ZipException(
+                  'Unsigned data descriptor CRC collides with its signature',
+                  entryName: name,
+                  offset: _input.position + i,
+                );
+              }
+            }
+          } else if (i >= trailerOverhead && i + unsignedLen <= avail) {
+            if (sizesMatch(
+              window,
+              i,
+              4,
+              expectedCompressed: expectedCompressed,
+              expectedUncompressed: expectedUncompressed,
+            )) {
+              await commitCandidate(
+                i,
+                expectedCompressed,
+                expectedUncompressed,
+              );
+              return false;
+            }
+          }
         }
-        if (consume(avail - 3)) return true;
-        continue;
       }
-      if (index > 0) {
-        if (consume(index)) return true;
-      }
-      if (!await _input.ensure(descLen)) {
+      if (_input.eof) {
         throw ZipException(
           'Truncated data descriptor',
           entryName: name,
           offset: _input.position,
         );
       }
-      final probe = _input.peek(descLen);
-      if (!_matchesStoreDescriptor(probe, dataLength)) {
-        if (consume(4)) return true;
-        continue;
-      }
-      await _readDescriptor(
-        verify: verify,
-        verifyCrc: _header.verifyCrc,
-        expectedCrc: _crc.value,
-        expectedCompressedSize: dataLength,
-        expectedUncompressedSize: dataLength,
-      );
-      return false;
-    }
-  }
-
-  bool _matchesStoreDescriptor(Uint8List probe, int expectedSize) {
-    final int compressed;
-    final int uncompressed;
-    try {
-      if (_header.isZip64) {
-        compressed = _readZip64Value(
-          probe,
-          8,
-          entryName: name,
-          errorOffset: _input.position,
-        );
-        uncompressed = _readZip64Value(
-          probe,
-          16,
-          entryName: name,
-          errorOffset: _input.position,
-        );
+      if (avail > keepTail) {
+        if (await consumeOrdinary(avail - keepTail)) return true;
       } else {
-        compressed = _readUint32(probe, 8);
-        uncompressed = _readUint32(probe, 12);
+        // Request only one additional byte so a complete descriptor already in
+        // the buffer can match on the next pass without waiting for extra bytes.
+        await _input.ensure(avail + 1);
       }
-    } on ZipException {
-      return false;
     }
-    return compressed == expectedSize && uncompressed == expectedSize;
   }
 
   Future<bool> _produceDeflateKnown() async {
@@ -1585,46 +1659,6 @@ final class _StreamInput {
       chunkOffset += take;
     }
     return output;
-  }
-
-  int findSignature(int maxStartExclusive) {
-    RangeError.checkNotNegative(maxStartExclusive, 'maxStartExclusive');
-    if (maxStartExclusive <= 0) return -1;
-
-    final pb = _hasPushback ? _pushback! : null;
-    var pbOffset = pb == null ? 0 : _pushbackOffset;
-    var chunkIndex = _chunkIndex;
-    var chunkOffset = _chunkOffset;
-
-    int? nextByte() {
-      if (pb != null && pbOffset < pb.length) return pb[pbOffset++];
-      while (chunkIndex < _chunks.length) {
-        final chunk = _chunks[chunkIndex];
-        if (chunkOffset < chunk.length) return chunk[chunkOffset++];
-        chunkIndex++;
-        chunkOffset = 0;
-      }
-      return null;
-    }
-
-    var w0 = -1;
-    var w1 = -1;
-    var w2 = -1;
-    var w3 = -1;
-    final limit = maxStartExclusive + 3;
-    for (var index = 0; index < limit; index++) {
-      final byte = nextByte();
-      if (byte == null) return -1;
-      w0 = w1;
-      w1 = w2;
-      w2 = w3;
-      w3 = byte;
-      if (index >= 3 && w0 == 0x50 && w1 == 0x4B && w2 == 0x07 && w3 == 0x08) {
-        final start = index - 3;
-        if (start < maxStartExclusive) return start;
-      }
-    }
-    return -1;
   }
 
   Future<Uint8List> readExactly(

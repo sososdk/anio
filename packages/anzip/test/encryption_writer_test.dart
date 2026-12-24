@@ -563,7 +563,17 @@ void main() {
         final out = Buffer();
         while (await empty.read(out, 3) != -1) {}
         expect(out.readByteArray(), utf8.encode('empty password stream'));
-        // Store entries with data descriptors remain unsupported by stream reader.
+        final storeEntry = await streamReader.nextEntry();
+        expect(storeEntry, isNotNull);
+        expect(storeEntry!.name, 'empty-store.txt');
+        expect(storeEntry.hasDataDescriptor, isTrue);
+        final storeOut = Buffer();
+        while (await storeEntry.read(storeOut, 3) != -1) {}
+        expect(
+          storeOut.readByteArray(),
+          utf8.encode('empty password stored stream'),
+        );
+        // Next entry uses a different password, so password '' fails it.
         await expectLater(
           streamReader.nextEntry(),
           throwsA(isA<ZipException>()),

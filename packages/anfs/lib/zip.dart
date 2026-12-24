@@ -370,13 +370,15 @@ Future<void> extractZipParts(
 /// chunks.
 ///
 /// Only Store and Deflate entries supported by `ZipStreamReader` can be read.
-/// Non-encrypted Store entries with a signed data descriptor (`PK\x07\x08`,
-/// including ZIP64) are supported; unsigned Store data descriptors, encrypted
-/// Store data descriptors, unsupported compression methods, and malformed
-/// headers throw [ZipException]. Clean EOF or a central-directory signature
-/// ends the archive; the central directory is not parsed or validated, so an
-/// empty source is treated as an empty archive (the destination directory is
-/// created) and trailing truncation after complete entries is not detected.
+/// Store data descriptors (32-bit/ZIP64, signed or unsigned, non-encrypted or
+/// ZipCrypto/WinZip AES encrypted) are supported; unsupported compression or
+/// malformed headers throw [ZipException]. When the first descriptor word is
+/// `0x08074B50`, size-matching signed interpretation takes priority and a
+/// matching unsigned-only layout throws [ZipException]. Clean EOF or a
+/// central-directory signature ends the archive; the central directory is not
+/// parsed or validated, so an empty source is treated as an empty archive (the
+/// destination directory is created) and trailing truncation after complete
+/// entries is not detected.
 ///
 /// When [closeInput] is `true` (the default), after argument validation the
 /// function takes ownership of [source] and closes it on completion and on all
