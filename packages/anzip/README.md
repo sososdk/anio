@@ -163,6 +163,12 @@ try {
   directory records may span parts. A leading `PK\x07\x08` spanning signature
   on disk 0 is part of that disk's offsets and needs no special handling by the
   caller.
+- `openParts` expects PKZIP multi-disk semantics (`.z01` … `.zip`, with
+  per-disk offsets and disk numbers). Byte-split segments such as `.zip.001`,
+  `.zip.002` (produced by `7za -v`) are arbitrary byte ranges of one ordinary
+  single-disk archive whose EOCD uses disk `0` and whole-file offsets; read
+  those by concatenating the segments (or exposing them as one contiguous
+  `ZipRandomAccess`) and calling `ZipReader.open` instead of `openParts`.
 - ZIP64 end records, ZIP64 locators, and central-directory ZIP64 disk-number
   extra fields are supported; EOCD and its locator must be on the same (last)
   disk.
