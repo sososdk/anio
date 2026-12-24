@@ -210,6 +210,86 @@ void main() {
       expect(handle.isClosed, isTrue);
     });
 
+    test(
+      'pipelined random writes with one Buffer consume in call order',
+      () async {
+        final file = path('/pipelined.bin');
+        await fs.write(file, (s) => s.writeString('00000000'));
+        final handle = await fs.openReadWrite(file);
+        final streamSink = handle.sink(fileOffset: 4);
+        final data = Buffer()..writeString('ABCDEF');
+        final first = handle.write(0, data, 3);
+        final second = handle.write(3, data, 3);
+        await Future.wait(<Future<void>>[first, second]);
+        expect(data.isEmpty, isTrue);
+        expect(handle.position(streamSink), 4);
+        expect(await fs.read(file, (s) => s.readString()), 'ABCDEF00');
+        await streamSink.close();
+        await handle.close();
+      },
+    );
+
+    test(
+      'random write validates remaining bytes in queue and recovers',
+      () async {
+        final file = path('/validate-queued.bin');
+        await fs.write(file, (s) => s.writeString('00000000'));
+        final handle = await fs.openReadWrite(file);
+        final data = Buffer()..writeString('ABCDEF');
+        final first = handle.write(0, data, 4);
+        final second = handle.write(4, data, 4);
+        await first;
+        await expectLater(second, throwsRangeError);
+        expect(data.length, 2);
+        expect(await fs.read(file, (s) => s.readString()), 'ABCD0000');
+        await handle.write(4, data, 2);
+        expect(data.isEmpty, isTrue);
+        expect(await fs.read(file, (s) => s.readString()), 'ABCDEF00');
+        await handle.close();
+      },
+    );
+
+    test(
+      'random write validates byteCount after earlier queued read',
+      () async {
+        final file = path('/read-then-write.bin');
+        await fs.write(file, (s) => s.writeString('abcdef'));
+        final handle = await fs.openReadWrite(file);
+        final data = Buffer();
+        final readFuture = handle.read(0, data, 3);
+        final writeFuture = handle.write(3, data, 3);
+        expect(await readFuture, 3);
+        await writeFuture;
+        expect(data.isEmpty, isTrue);
+        expect(await fs.read(file, (s) => s.readString()), 'abcabc');
+        await handle.close();
+      },
+    );
+
+    test(
+      'random write argument errors and zero writes do not consume',
+      () async {
+        final file = path('/arg-write.bin');
+        await fs.write(file, (s) => s.writeString('abcdef'));
+        final handle = await fs.openReadWrite(file);
+        final data = Buffer()..writeString('XY');
+        await expectLater(handle.write(-1, data, 1), throwsRangeError);
+        await expectLater(handle.write(0, data, -1), throwsRangeError);
+        await expectLater(handle.write(0, data, 5), throwsRangeError);
+        await handle.write(0, data, 0);
+        expect(data.length, 2);
+        expect(await fs.read(file, (s) => s.readString()), 'abcdef');
+        await handle.close();
+        await expectLater(handle.write(0, data, 0), throwsStateError);
+        expect(data.length, 2);
+
+        final readOnly = await fs.openReadOnly(file);
+        await expectLater(readOnly.write(0, data, 0), throwsStateError);
+        expect(data.length, 2);
+        await readOnly.close();
+      },
+    );
+
     test('unsupported random access throws UnsupportedError', () async {
       final restricted = FileSystem.of(
         _RestrictedFs(fs_memory.newFileSystemMemory()),

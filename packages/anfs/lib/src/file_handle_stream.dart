@@ -105,14 +105,13 @@ final class _FileHandleSink extends _FileHandleStream implements AsyncSink {
     }
     return _track(
       _handle._queue.schedule(() async {
-        if (byteCount > source.length) {
-          throw RangeError.range(byteCount, 0, source.length, 'byteCount');
-        }
-        final bytes = source.snapshot(byteCount: byteCount).toByteArray();
         final start = _position;
-        await _handle._writeBytesToFile(start, bytes);
-        _position = start + byteCount;
-        source.skip(byteCount);
+        await _handle._writeAndConsume(
+          start,
+          source,
+          byteCount,
+          onWritten: () => _position = start + byteCount,
+        );
       }),
     );
   }

@@ -121,6 +121,15 @@ await handle.close();
   handle's random-access operations on one queue.
 - `appendingSink()` queries `length()` when called and starts writing at that
   captured offset.
+- Random `handle.write(position, source, byteCount)` and `sink.write(...)` use
+  the same source-buffer rule: remaining length is checked when the queued
+  task executes, and bytes are consumed only after the write succeeds. Queued
+  writes sharing the same `Buffer` consume it in write call order; random
+  `write` still writes at its explicit `position` and never changes stream
+  cursors. Do not modify or reuse a source `Buffer` before its write future
+  completes. Negative `byteCount`/`position` or closed/read-only handles fail
+  without consuming; a zero-byte write completes without scheduling or
+  consuming.
 - `position(stream)` returns a synchronous snapshot; `reposition(stream, position)`
   is asynchronous and orders the cursor change with accepted operations.
   Both accept raw sources/sinks and direct `.buffer()` wrappers

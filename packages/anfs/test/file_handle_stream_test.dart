@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -38,6 +39,8 @@ final class _FaultInjection {
   Object? lengthError;
   Object? closeError;
   bool fileClosed = false;
+  Completer<void>? writeGate;
+  Completer<void>? writeEntered;
 }
 
 final class _FaultRaf implements fs_shim.RandomAccessFile {
@@ -74,7 +77,15 @@ final class _FaultRaf implements fs_shim.RandomAccessFile {
     List<int> buffer, [
     int start = 0,
     int? end,
-  ]) => delegate.writeFrom(buffer, start, end);
+  ]) async {
+    final gate = faults.writeGate;
+    if (gate != null) {
+      final entered = faults.writeEntered;
+      if (entered != null && !entered.isCompleted) entered.complete();
+      await gate.future;
+    }
+    return delegate.writeFrom(buffer, start, end);
+  }
 
   @override
   Future<fs_shim.RandomAccessFile> truncate(int length) =>
@@ -655,6 +666,91 @@ void main() {
     await sink.close();
     await handle.close();
   });
+
+  test('sink failure preserves remaining source and position', () async {
+    final file = path('/sink-fail.txt');
+    await writeFile(file, '00000000');
+    final handle = await fs.openReadWrite(file);
+    final sink = handle.sink();
+    final data = Buffer()..writeString('ABCDEF');
+    final first = sink.write(data, 4);
+    final second = sink.write(data, 4);
+    await first;
+    await expectLater(second, throwsRangeError);
+    expect(data.length, 2);
+    expect(handle.position(sink), 4);
+    expect(await readFile(file), 'ABCD0000');
+    await sink.write(data, 2);
+    expect(data.isEmpty, isTrue);
+    expect(handle.position(sink), 6);
+    expect(await readFile(file), 'ABCDEF00');
+    await sink.close();
+    await handle.close();
+  });
+
+  test(
+    'random write and sink writes consume one Buffer in queue order',
+    () async {
+      final file = path('/mixed-consume.txt');
+      await writeFile(file, '0000000000');
+      final handle = await fs.openReadWrite(file);
+      final sink = handle.sink();
+      final data = Buffer()..writeString('ABCDEF');
+      final w1 = sink.write(data, 2);
+      final w2 = handle.write(6, data, 2);
+      final w3 = sink.write(data, 2);
+      await Future.wait(<Future<void>>[w1, w2, w3]);
+      expect(data.isEmpty, isTrue);
+      expect(handle.position(sink), 4);
+      expect(await readFile(file), 'ABEF00CD00');
+      await sink.close();
+      await handle.close();
+    },
+  );
+
+  test(
+    'zero-byte writes complete without queuing behind pending writes',
+    () async {
+      final innerDelegate = fs_memory.newFileSystemMemory();
+      final innerFs = FileSystem.of(innerDelegate);
+      final innerPath = Path.parse('/zero-gate.bin', context: innerFs.path);
+      await innerFs.write(innerPath, (sink) => sink.writeString('abcd'));
+      final gate = Completer<void>();
+      final entered = Completer<void>();
+      final faults = _FaultInjection()
+        ..writeGate = gate
+        ..writeEntered = entered;
+      final faultFs = FileSystem.of(_FaultFs(innerDelegate, faults));
+      final file = Path.parse('/zero-gate.bin', context: faultFs.path);
+      final handle = await faultFs.openReadWrite(file);
+      final blockedSource = Buffer()..writeString('Z');
+      final blocked = handle.write(0, blockedSource, 1);
+      await entered.future;
+
+      final zeroRandomSource = Buffer()..writeString('X');
+      final zeroSinkSource = Buffer()..writeString('Y');
+      final zeroRandom = handle.write(0, zeroRandomSource, 0);
+      final sink = handle.sink();
+      final zeroSink = sink.write(zeroSinkSource, 0);
+      final winner = await Future.any<String>(<Future<String>>[
+        Future.wait(<Future<void>>[zeroRandom, zeroSink]).then((_) => 'zero'),
+        Future<void>.delayed(
+          const Duration(milliseconds: 50),
+        ).then((_) => 'timeout'),
+      ]);
+      gate.complete();
+      await blocked;
+      await zeroRandom;
+      await zeroSink;
+      await sink.close();
+      await handle.close();
+
+      expect(winner, 'zero');
+      expect(zeroRandomSource.length, 1);
+      expect(zeroSinkSource.length, 1);
+      expect(blockedSource.isEmpty, isTrue);
+    },
+  );
 
   test(
     'physical close errors follow handle and last-stream ownership',

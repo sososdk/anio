@@ -3,6 +3,7 @@
 - Added Okio-style streaming APIs to `FileHandle`: `source({int fileOffset = 0})`, `sink({int fileOffset = 0})`, `appendingSink()`, `position(Object stream)`, and `reposition(Object stream, int position)`. Streams have independent positions and share the handle's serialized operation queue; sinks write without truncating, and `appendingSink` captures the file length at creation.
 - `FileHandle` now uses reference-counted deferred closing: `close()` marks the handle closed immediately (new handle operations and streams fail with `StateError`), while existing streams may continue reading and writing and the underlying file is released when the last stream closes. Closing a stream does not close the handle; close errors are observed by the handle when no streams are open or by the last stream closed otherwise.
 - `position`/`reposition` support raw streams and direct `.buffer()` wrappers (`RealAsyncBufferedSource` / `RealAsyncBufferedSink`), adjusting for buffered bytes and rejecting `peek()`, nested/custom wrappers, and foreign streams. Requires `anio ^3.1.0` for the buffered delegate getters.
+- Unified source-buffer consumption for random `FileHandle.write` and streaming `sink.write`: remaining length is validated inside the queued handle task, bytes are snapshotted and consumed only after a successful write, and queued writes sharing one `Buffer` consume it in write call order. Random `write` keeps its explicit `position`; closed/read-only/negative arguments and zero-byte writes do not consume bytes.
 
 ## 0.8.0
 

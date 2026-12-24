@@ -70,18 +70,39 @@ final class FileHandle with CloseGuard {
 
   /// Writes the first [byteCount] bytes of [source] at [position].
   ///
-  /// Consumes those bytes from [source] only after the write succeeds. Throws
-  /// a [StateError] when this handle is read-only.
+  /// The write is queued on this handle. When the task executes, it checks
+  /// that [source] still contains at least [byteCount] bytes, snapshots and
+  /// writes those bytes at the explicit [position], and consumes them from
+  /// [source] only after the write succeeds. Multiple queued writes sharing
+  /// the same [source] (including writes mixed with [sink] writes on the same
+  /// handle) consume it in write call order; random writes do not change any
+  /// stream's position. Do not modify or reuse [source] until the write future
+  /// completes.
+  ///
+  /// Throws a [StateError] when this handle is read-only or closed and a
+  /// [RangeError] for negative [position] or [byteCount] without consuming
+  /// [source]. A zero [byteCount] completes without scheduling or consuming.
   Future<void> write(int position, Buffer source, int byteCount) async {
     checkOpen();
     _checkWritable();
     RangeError.checkNotNegative(position, 'position');
-    if (byteCount < 0 || byteCount > source.length) {
+    RangeError.checkNotNegative(byteCount, 'byteCount');
+    if (byteCount == 0) return;
+    await _queue.schedule(() => _writeAndConsume(position, source, byteCount));
+  }
+
+  Future<void> _writeAndConsume(
+    int position,
+    Buffer source,
+    int byteCount, {
+    void Function()? onWritten,
+  }) async {
+    if (byteCount > source.length) {
       throw RangeError.range(byteCount, 0, source.length, 'byteCount');
     }
-    if (byteCount == 0) return;
     final bytes = source.snapshot(byteCount: byteCount).toByteArray();
-    await _queue.schedule(() => _writeBytesToFile(position, bytes));
+    await _writeBytesToFile(position, bytes);
+    onWritten?.call();
     source.skip(byteCount);
   }
 
@@ -145,9 +166,11 @@ final class FileHandle with CloseGuard {
   /// bytes are written. Writes overwrite existing bytes or extend the file;
   /// they do not truncate it (use [resize] with zero to truncate). The sink
   /// writes through this handle's serialized operation queue, so its operations
-  /// are ordered with [read], [write], and other streams. When multiple writes
-  /// are queued with the same [Buffer], bytes are consumed in write call order.
-  /// The returned sink must be closed when no longer needed.
+  /// are ordered with [read], [write], and other streams. Each write's
+  /// [byteCount] is checked against the remaining bytes when the task executes;
+  /// failed writes do not consume [Buffer] bytes. When multiple writes (or
+  /// random [write] calls) are queued with the same [Buffer], bytes are consumed
+  /// in write call order. The returned sink must be closed when no longer needed.
   ///
   /// Closing the sink does not close this handle. Closing this handle marks it
   /// closed immediately, but an already-created sink may continue writing until
