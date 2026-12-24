@@ -2,7 +2,7 @@
 
 - Added multi-volume/split ZIP writing to `ZipWriter` via `partSize`, `openPartSink`, and optional `spanningMarker`, supporting all entry types, descriptors, ZIP64 end records, and per-entry encryption. Local headers, central directory records, and end records stay within one part while data payloads may cross parts; `closeSink` controls part sink closing.
 - Added `normalizeZipEntryPath(String)` for validating and normalizing safe relative entry paths (rejecting NUL, absolute/UNC/drive paths, any `..` segment, and empty results) and `ZipReader.safeEntryPaths()` for detecting duplicate non-directory, file/directory, and non-directory ancestor conflicts.
-- Added internal format encoder unit tests covering ZIP64 disk-number and local-header-offset sentinel encoding and extra-length boundaries without changing public API.
+- Added internal format encoder unit tests and a 65,536-entry multi-part writer/reader roundtrip covering ZIP64 disk-number and local-header-offset sentinel encoding and extra-length boundaries without changing public API.
 
 ## 3.7.0
 

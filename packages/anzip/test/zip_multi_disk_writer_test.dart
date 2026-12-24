@@ -697,4 +697,57 @@ void main() {
     expect(f1.flushCalls, 1);
     expect(f1.closeCalls, 0);
   });
+
+  test(
+    'reaches the 0xFFFF disk sentinel across 65536 real directory parts',
+    () async {
+      final first = _PartSink();
+      final parts = <_PartSink>[first];
+      final writer = ZipWriter(
+        first,
+        partSize: 98,
+        openPartSink: (_) {
+          final s = _PartSink();
+          parts.add(s);
+          return s;
+        },
+      );
+      // Each directory local header is 51 bytes, so at most one fits per
+      // 98-byte part. Entry i therefore starts on disk i, placing index 65535
+      // on disk 65535 (0xFFFF).
+      for (var i = 0; i < 65536; i++) {
+        await writer.addDirectory('d${i.toString().padLeft(19, '0')}');
+      }
+      await writer.close();
+
+      expect(parts.length, greaterThan(65536));
+      final reader = await ZipReader.openParts(<ZipRandomAccess>[
+        for (final part in parts) ZipRandomAccess.fromBytes(part.bytes()),
+      ]);
+      try {
+        expect(reader.entries.length, 65536);
+        final prev = reader.entries[65534];
+        final last = reader.entries[65535];
+        expect(prev.name, 'd0000000000000065534/');
+        expect(prev.isZip64, isFalse);
+        expect(prev.extra, isEmpty);
+        expect(last.name, 'd0000000000000065535/');
+        expect(last.isZip64, isTrue);
+        expect(last.extra, <int>[
+          0x01,
+          0x00,
+          0x04,
+          0x00,
+          0xFF,
+          0xFF,
+          0x00,
+          0x00,
+        ]);
+        expect(last.localHeaderOffset, isNonNegative);
+      } finally {
+        await reader.close();
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }
