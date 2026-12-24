@@ -137,7 +137,7 @@ Future<void> _extractWithReader(
 
   if (fileSystem.path.style == p.Style.windows) {
     for (final item in items) {
-      _validateWindowsRel(item.rel, item.entry);
+      _validateWindowsRel(item.rel, item.entry.name);
     }
     _checkCaseInsensitiveConflicts(items);
   }
@@ -185,24 +185,21 @@ Future<void> _extractWithReader(
         fileSystem,
         base,
         item.rel,
-        item.entry,
+        entryName: item.entry.name,
+        isDirectory: item.isDir,
         overwrite: overwrite,
       );
     }
   }
 
   if (baseMeta == null) {
-    await fileSystem.createDirectories(base);
-    final created = await fileSystem.metadataOrNull(base, followLinks: false);
-    if (created == null || created.isSymlink || !created.isDirectory) {
-      throw ZipException('Destination directory could not be created safely');
-    }
+    await _ensureExtractBase(fileSystem, base);
   }
 
   for (final item in items) {
     final entry = item.entry;
     if (item.isDir) {
-      await _ensureSafeDirectories(fileSystem, base, item.rel, entry);
+      await _ensureSafeDirectories(fileSystem, base, item.rel, entry.name);
     } else if (entry.isSymlink) {
       await _extractSymlink(
         fileSystem,
@@ -239,6 +236,14 @@ void _validateExtractArguments(int? maxEntries, int? maxTotalBytes) {
   }
 }
 
+Future<void> _ensureExtractBase(FileSystem fileSystem, Path base) async {
+  await fileSystem.createDirectories(base);
+  final created = await fileSystem.metadataOrNull(base, followLinks: false);
+  if (created == null || created.isSymlink || !created.isDirectory) {
+    throw ZipException('Destination directory could not be created safely');
+  }
+}
+
 void _checkExtractLimits(
   ZipReader reader,
   int? maxEntries,
@@ -263,7 +268,10 @@ void _checkExtractLimits(
 }
 
 ZipException _extractError(String message, ZipEntry entry) =>
-    ZipException(message, entryName: entry.name);
+    _extractErrorFor(message, entry.name);
+
+ZipException _extractErrorFor(String message, String entryName) =>
+    ZipException(message, entryName: entryName);
 
 String _entryBaseRel(String normalized) => normalized.endsWith('/')
     ? normalized.substring(0, normalized.length - 1)
@@ -277,13 +285,16 @@ String _parentRel(String rel) {
 bool _isAsciiLetterCode(int code) =>
     (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A);
 
-void _validateWindowsRel(String baseRel, ZipEntry entry) {
+void _validateWindowsRel(String baseRel, String entryName) {
   for (final segment in baseRel.split('/')) {
     if (segment.contains(':')) {
-      throw _extractError('Path segment contains a colon (ADS)', entry);
+      throw _extractErrorFor('Path segment contains a colon (ADS)', entryName);
     }
     if (segment.endsWith('.') || segment.endsWith(' ')) {
-      throw _extractError('Path segment ends with a dot or space', entry);
+      throw _extractErrorFor(
+        'Path segment ends with a dot or space',
+        entryName,
+      );
     }
     final dotIndex = segment.indexOf('.');
     final stem = (dotIndex < 0 ? segment : segment.substring(0, dotIndex))
@@ -300,7 +311,10 @@ void _validateWindowsRel(String baseRel, ZipEntry entry) {
             stem.codeUnitAt(3) >= 0x31 &&
             stem.codeUnitAt(3) <= 0x39);
     if (isReserved) {
-      throw _extractError('Path segment is a reserved device name', entry);
+      throw _extractErrorFor(
+        'Path segment is a reserved device name',
+        entryName,
+      );
     }
   }
 }
@@ -419,7 +433,7 @@ Path _validateSymlinkTarget(
           entry,
         );
       }
-      _validateWindowsRel(segment, entry);
+      _validateWindowsRel(segment, entry.name);
     }
   }
   final parent = linkPath.parent;
@@ -460,8 +474,9 @@ Path _validateSymlinkTarget(
 Future<void> _preflightExistingTarget(
   FileSystem fileSystem,
   Path base,
-  String rel,
-  ZipEntry entry, {
+  String rel, {
+  required String entryName,
+  required bool isDirectory,
   required bool overwrite,
 }) async {
   final segments = rel.split('/');
@@ -472,32 +487,32 @@ Future<void> _preflightExistingTarget(
     if (meta == null) continue;
     if (i < segments.length - 1) {
       if (meta.isSymlink) {
-        throw _extractError(
+        throw _extractErrorFor(
           'Refusing to traverse symbolic link directory',
-          entry,
+          entryName,
         );
       }
       if (!meta.isDirectory) {
-        throw _extractError('Path component is not a directory', entry);
+        throw _extractErrorFor('Path component is not a directory', entryName);
       }
       continue;
     }
-    if (entry.isDirectory && !entry.isSymlink) {
+    if (isDirectory) {
       if (meta.isSymlink || !meta.isDirectory) {
-        throw _extractError(
+        throw _extractErrorFor(
           'Cannot use existing non-directory path as directory',
-          entry,
+          entryName,
         );
       }
     } else {
       if (meta.isDirectory) {
-        throw _extractError(
+        throw _extractErrorFor(
           'Cannot replace a directory with a file or link',
-          entry,
+          entryName,
         );
       }
       if (!overwrite) {
-        throw _extractError('Target already exists', entry);
+        throw _extractErrorFor('Target already exists', entryName);
       }
     }
   }
@@ -507,7 +522,7 @@ Future<void> _ensureSafeDirectories(
   FileSystem fileSystem,
   Path base,
   String relativeDir,
-  ZipEntry entry,
+  String entryName,
 ) async {
   if (relativeDir.isEmpty) return;
   var current = base;
@@ -524,16 +539,16 @@ Future<void> _ensureSafeDirectories(
           followLinks: false,
         );
         if (again == null || again.isSymlink || !again.isDirectory) {
-          throw _extractError('Cannot create directory safely', entry);
+          throw _extractErrorFor('Cannot create directory safely', entryName);
         }
       }
     } else if (meta.isSymlink) {
-      throw _extractError(
+      throw _extractErrorFor(
         'Refusing to traverse symbolic link directory',
-        entry,
+        entryName,
       );
     } else if (!meta.isDirectory) {
-      throw _extractError('Path component is not a directory', entry);
+      throw _extractErrorFor('Path component is not a directory', entryName);
     }
   }
 }
@@ -548,7 +563,7 @@ Future<void> _extractFile(
   required String? password,
 }) async {
   final target = base.resolve(rel);
-  await _ensureSafeDirectories(fileSystem, base, _parentRel(rel), entry);
+  await _ensureSafeDirectories(fileSystem, base, _parentRel(rel), entry.name);
 
   final before = await fileSystem.metadataOrNull(target, followLinks: false);
   if (before != null) {
@@ -631,7 +646,7 @@ Future<void> _extractSymlink(
   required ZipEntry entry,
 }) async {
   final target = base.resolve(rel);
-  await _ensureSafeDirectories(fileSystem, base, _parentRel(rel), entry);
+  await _ensureSafeDirectories(fileSystem, base, _parentRel(rel), entry.name);
 
   final before = await fileSystem.metadataOrNull(target, followLinks: false);
   if (before != null) {

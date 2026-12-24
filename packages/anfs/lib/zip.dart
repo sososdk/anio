@@ -3,8 +3,8 @@
 /// Provides file-backed streaming readers through [openZipReader], a read-only
 /// virtual file system through [openZip], multi-part archive reads through
 /// [openZipReaderParts] and [openZipParts], safe archive replacement through
-/// [updateZip], and validated extraction through [extractZip] and
-/// [extractZipParts].
+/// [updateZip], and validated extraction through [extractZip],
+/// [extractZipParts], and sequential [extractZipStream].
 library;
 
 import 'dart:async';
@@ -32,6 +32,7 @@ export 'package:anzip/anzip.dart'
 
 part 'src/zip/zip_random_access.dart';
 part 'src/zip/zip_extract.dart';
+part 'src/zip/zip_extract_stream.dart';
 part 'src/zip/zip_file_system.dart';
 part 'src/zip/zip_update.dart';
 
@@ -158,6 +159,30 @@ extension FileSystemZipExtensions on FileSystem {
     maxEntries: maxEntries,
     maxTotalUncompressedBytes: maxTotalUncompressedBytes,
   );
+
+  /// Extracts a ZIP archive from a sequential [source] into
+  /// [destinationDirectory].
+  ///
+  /// See [extractZipStream] for ownership, streaming validation, overwrite,
+  /// limits, and non-transactional behavior.
+  Future<void> extractZipStream(
+    AsyncSource source,
+    Path destinationDirectory, {
+    bool overwrite = false,
+    bool closeInput = true,
+    String? password,
+    int? maxEntries,
+    int? maxTotalUncompressedBytes,
+  }) => _extractZipStream(
+    this,
+    source,
+    destinationDirectory,
+    overwrite: overwrite,
+    closeInput: closeInput,
+    password: password,
+    maxEntries: maxEntries,
+    maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+  );
 }
 
 /// Extracts the single-disk ZIP archive at [zipPath] into [destinationDirectory]
@@ -191,15 +216,17 @@ extension FileSystemZipExtensions on FileSystem {
 /// itself before replacement. Ancestors above [destinationDirectory] are
 /// trusted from the caller. Files are written to a temporary sibling file
 /// first, fully read to EOF (verifying CRC32/size and AES HMAC when applicable)
-/// and closed before [FileSystem.atomicMove] replaces the target, so a failed
-/// entry leaves any pre-existing target file unchanged and removes the
-/// temporary file.
+/// and closed before [FileSystem.atomicMove] replaces the target, so a failure
+/// before replacement removes the temporary file and leaves any pre-existing
+/// target file unchanged.
 ///
 /// Whole-archive extraction is not transactional: entries completed before a
 /// failure remain extracted. [FileSystem.atomicMove] deletes an existing target
-/// before renaming and is not strongly transactional under concurrent
-/// modification; callers must not concurrently modify the destination during
-/// extraction. `mtime` and Unix permission attributes are not restored.
+/// before renaming and is not strongly transactional: if the rename fails
+/// after the target (including an existing symlink) has been deleted, the
+/// pre-existing target may be lost while the temporary file is removed.
+/// Callers must not concurrently modify the destination during extraction.
+/// `mtime` and Unix permission attributes are not restored.
 ///
 /// [password] decrypts ZipCrypto/WinZip AES entries (UTF-8; unencrypted entries
 /// ignore it). [maxEntries] and [maxTotalUncompressedBytes] optionally bound
@@ -266,6 +293,115 @@ Future<void> extractZipParts(
   destinationDirectory,
   overwrite: overwrite,
   allowSymlinks: allowSymlinks,
+  password: password,
+  maxEntries: maxEntries,
+  maxTotalUncompressedBytes: maxTotalUncompressedBytes,
+);
+
+/// Extracts a single-disk ZIP archive from a sequential [source] into
+/// [destinationDirectory] with path and existing-symlink safety checks.
+///
+/// This is the streaming counterpart to [extractZip] for non-seekable inputs
+/// such as HTTP response bodies, pipes, or `AsyncSource` adapters. It parses
+/// the archive with `ZipStreamReader` in local-header order without reading or
+/// validating the central directory. Only local-header metadata is available:
+/// entry comments, external attributes, and symbolic-link attributes are not
+/// present. Symbolic-link entries therefore cannot be identified and are
+/// extracted as regular files containing the link target text; this function
+/// never creates symbolic links. Directory entries are recognized only when
+/// the local-header name ends with `/`; an entry marked as a directory only by
+/// external attributes is treated as a regular file. Use [extractZip] or
+/// [extractZipParts] when the archive is random-access and symlink policy,
+/// external-attribute directory handling, or whole-archive preflight is
+/// required.
+///
+/// Because entries arrive sequentially, validation is incremental per entry:
+/// entry names are checked with `normalizeZipEntryPath`; duplicate
+/// non-directory paths, file/directory collisions, and non-directory ancestors
+/// are rejected against previously seen entries; and on Windows-style path
+/// contexts case-folded conflicts, `:` characters, reserved device names, and
+/// trailing dots/spaces are rejected. Existing-target checks also run per
+/// entry, and the destination root is created lazily after the first accepted
+/// entry (or after an empty stream). Consequently, unlike [extractZip], a
+/// later unsafe name, conflict, limit, or existing-target failure can occur
+/// after earlier entries were already written; whole-archive extraction is
+/// not transactional and completed entries remain. Unsafe, conflicting, or
+/// over-limit entries are rejected before that entry writes its final target
+/// (a data-descriptor file may create and then remove a temporary sibling
+/// before its payload exceeds the budget).
+///
+/// Existing symbolic links in the destination are never followed or written
+/// through: an existing symlink [destinationDirectory] or any existing symlink
+/// ancestor inside it is rejected, and replacing an existing symlink with
+/// [overwrite] enabled deletes the link itself before replacement. Existing
+/// directories are never recursively deleted, and type mismatches between an
+/// existing directory and a file target (or an existing non-directory and a
+/// directory entry) throw [ZipException] even with [overwrite]. [overwrite]
+/// defaults to `false`, rejecting existing regular files and symlinks at file
+/// targets.
+///
+/// Each file is streamed to a temporary sibling file first, read to EOF
+/// (verifying CRC32, uncompressed size, data-descriptor sizes when present,
+/// and AES HMAC when applicable) and closed before [FileSystem.atomicMove]
+/// replaces the target. If an entry fails before replacement, its temporary
+/// file is removed and any pre-existing target is left unchanged.
+/// [FileSystem.atomicMove] deletes an existing target before renaming and is
+/// not strongly transactional: if the rename fails after the target (including
+/// an existing symlink) has been deleted, the pre-existing target may be lost
+/// while the temporary file is removed. Callers must not concurrently modify
+/// the destination during extraction. `mtime` and Unix permission attributes
+/// are not restored.
+///
+/// [password] decrypts ZipCrypto/WinZip AES entries (UTF-8; unencrypted entries
+/// ignore it). Because the stream reader performs only short early password
+/// checks, a wrong password may fail later while reading the entry; the
+/// temporary-file replacement still protects an existing target.
+///
+/// [maxEntries] bounds the number of entries encountered (the over-limit entry
+/// is rejected before writing). [maxTotalUncompressedBytes] bounds the total
+/// uncompressed bytes: known declared sizes are checked before writing that
+/// entry, while data-descriptor entries whose size is unknown until read are
+/// metered chunk by chunk and aborted as soon as the budget is exceeded.
+/// Directory entries with payload data (a data descriptor, or non-zero
+/// declared/compressed size) are read and discarded so they are also metered
+/// and verified. Negative values throw [ArgumentError] before taking ownership
+/// of [source]; `null` means unlimited. The limit does not bound compressed
+/// input bytes, CPU time, or memory used by the stream reader's bounded
+/// chunks.
+///
+/// Only Store and Deflate entries supported by `ZipStreamReader` can be read.
+/// Non-encrypted Store entries with a signed data descriptor (`PK\x07\x08`,
+/// including ZIP64) are supported; unsigned Store data descriptors, encrypted
+/// Store data descriptors, unsupported compression methods, and malformed
+/// headers throw [ZipException]. Clean EOF or a central-directory signature
+/// ends the archive; the central directory is not parsed or validated, so an
+/// empty source is treated as an empty archive (the destination directory is
+/// created) and trailing truncation after complete entries is not detected.
+///
+/// When [closeInput] is `true` (the default), after argument validation the
+/// function takes ownership of [source] and closes it on completion and on all
+/// failures, including destination preflight failures. A close failure after a
+/// successful extraction is thrown; a close failure after an extraction failure
+/// does not replace the primary error. When [closeInput] is `false`, the caller
+/// remains responsible for closing [source] on every path. Argument validation
+/// errors (such as negative limits) throw before the source is taken over or
+/// closed. Multi-part random-access archives use [extractZipParts]; this
+/// function accepts one sequential source.
+Future<void> extractZipStream(
+  FileSystem fileSystem,
+  AsyncSource source,
+  Path destinationDirectory, {
+  bool overwrite = false,
+  bool closeInput = true,
+  String? password,
+  int? maxEntries,
+  int? maxTotalUncompressedBytes,
+}) => _extractZipStream(
+  fileSystem,
+  source,
+  destinationDirectory,
+  overwrite: overwrite,
+  closeInput: closeInput,
   password: password,
   maxEntries: maxEntries,
   maxTotalUncompressedBytes: maxTotalUncompressedBytes,

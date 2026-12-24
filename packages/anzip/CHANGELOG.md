@@ -4,6 +4,8 @@
 
 - Added `ZipStreamReader.fromParts(List<AsyncSource> parts, {bool closeInput = true, String? password})` for sequential streaming over multiple ordered part sources (byte-split or multi-volume output) as one continuous stream: local headers, data, and descriptors can cross part boundaries, optional leading `PK\x07\x08` spanning markers are skipped once, empty parts are skipped, and `closeInput` closes or leaves open all parts per the existing reader contract.
 
+- Added 7-Zip 26.06 interop fixture coverage for streamed signed data-descriptor archives (`7zz a -tzip -an -so -mm=Deflate`): `ZipStreamReader` reads the archive sequentially and `ZipStreamReader.fromParts` reads it as split byte parts, including cuts inside descriptors.
+
 ## 3.8.0
 
 - Added multi-volume/split ZIP writing to `ZipWriter` via `partSize`, `openPartSink`, and optional `spanningMarker`, supporting all entry types, descriptors, ZIP64 end records, and per-entry encryption. Local headers, central directory records, and end records stay within one part while data payloads may cross parts; `closeSink` controls part sink closing.

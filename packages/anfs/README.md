@@ -28,9 +28,9 @@ A cross-platform asynchronous file system for Dart built on
 - **ZIP archives** — `package:anfs/zip.dart` provides file-backed streaming
   `ZipReader` access (`openZipReader` and multi-part `openZipReaderParts`), a
   read-only `ZipFileSystem` (`openZip` / `fs.openZip` and `openZipParts`), safe
-  archive replacement (`updateZip`), and validated extraction (`extractZip`)
-  backed by `anzip`. Entry contents are streamed and verified; no `dart:io`
-  import is needed.
+  archive replacement (`updateZip`), and validated extraction (`extractZip`,
+  `extractZipParts`, and sequential `extractZipStream`) backed by `anzip`.
+  Entry contents are streamed and verified; no `dart:io` import is needed.
 - **All platforms** — the same code runs on the Dart VM, Flutter, the browser
   (IndexedDB or OPFS through fs_shim), and in-memory test file systems. The
   library never imports `dart:io`.
@@ -54,7 +54,7 @@ runtime when a capability is optional.
 
 ```yaml
 dependencies:
-  anfs: ^0.7.0
+  anfs: ^0.8.0
 ```
 
 ## Quick start
@@ -278,10 +278,12 @@ await extractZip(
   the caller.
 - Files are streamed to a temporary sibling file first, verified to EOF (CRC32,
   size, and AES HMAC), closed, and then moved over the target with `atomicMove`.
-  If an entry fails, its temporary file is removed and an existing target file
-  is left unchanged. Extraction of the whole archive is **not** transactional:
-  entries completed before a failure remain. Do not concurrently modify the
-  destination during extraction.
+  If an entry fails before replacement, its temporary file is removed and an
+  existing target file is left unchanged. `atomicMove` deletes an existing
+  target before renaming, so a rename failure after that deletion can lose the
+  old target while the temporary file is removed. Extraction of the whole
+  archive is **not** transactional: entries completed before a failure remain.
+  Do not concurrently modify the destination during extraction.
 - `overwrite: false` also allows existing real directories at directory
   entries. Type mismatches (existing directory vs file/link target, or existing
   file/link at a directory target) are rejected even with `overwrite: true`.
@@ -298,6 +300,78 @@ await extractZip(
   trailing dots/spaces are also rejected. `mtime` and Unix permission bits are
   not restored. On backends without random access, the ZIP bytes are buffered
   in memory.
+
+### Extracting a ZIP stream
+
+For non-seekable input such as an HTTP response body, pipe, or any `anio`
+`AsyncSource`, `extractZipStream` (or `fs.extractZipStream`) parses local
+headers sequentially with `anzip`'s `ZipStreamReader` and extracts directly
+into `FileSystem` without requiring random access or a central directory:
+
+```dart
+final source = await fs.source(zipPath); // or any AsyncSource / HTTP body
+await extractZipStream(
+  fs,
+  source, // closed by default after extraction or failure (closeInput: true)
+  Path.parse('/tmp/unpacked', context: fs.path),
+  overwrite: false,
+  password: 'archive-password', // optional; for ZipCrypto / WinZip AES
+  maxEntries: 1000,
+  maxTotalUncompressedBytes: 64 * 1024 * 1024,
+);
+```
+
+- Entry names are normalized with `anzip`'s `normalizeZipEntryPath`, and
+  duplicate non-directory paths, file/directory collisions, and non-directory
+  ancestors are rejected against previously seen entries. Windows-style path
+  contexts additionally reject case-folded conflicts, `:`, reserved device
+  names, and trailing dots/spaces. Existing-target checks, `overwrite`, and
+  existing-symlink protection match `extractZip` (symlinks in the destination
+  are never followed or written through; type mismatches are always rejected;
+  directories are never recursively deleted).
+- Files are written to temporary sibling files, read to EOF (verifying CRC32,
+  size, data-descriptor sizes, and AES HMAC when applicable), closed, and moved
+  over the target with `atomicMove`. A failure before replacement removes the
+  temporary file and leaves any existing target unchanged. `atomicMove` deletes
+  an existing target before renaming; if the rename fails after that deletion
+  (including after an existing symlink was deleted), the old target may be lost
+  while the temporary file is removed.
+- Streaming extraction is **not transactional and cannot preflight the whole
+  archive**: validation happens per entry, so a later unsafe name, conflict,
+  limit, or existing-target failure can occur after earlier entries were
+  already written. Unsafe/conflicting/over-limit entries are rejected before
+  that entry writes its final target (a data-descriptor file may create and
+  then remove a temporary sibling before exceeding the budget), and the
+  destination root is created lazily after the first accepted entry (or after
+  an empty stream). Use `extractZip` or `extractZipParts` when random access
+  and zero-write preflight are required.
+- Local headers do not contain external attributes or symbolic-link metadata.
+  Symlink entries therefore cannot be identified and are extracted as regular
+  files containing the link target text; `extractZipStream` never creates
+  symbolic links and has no `allowSymlinks` option. Directory entries are
+  recognized only when the local-header name ends with `/`; an entry marked as
+  a directory only by external attributes is treated as a regular file.
+- `maxEntries` is enforced as entries arrive. `maxTotalUncompressedBytes`
+  checks declared sizes before writing known-size entries and meters actual
+  bytes chunk-by-chunk for data-descriptor entries, aborting as soon as the
+  budget is exceeded. Directory entries with payload data (a data descriptor,
+  or non-zero declared/compressed size) are read and discarded so they are
+  metered and verified too. The limit does not bound compressed input bytes or
+  CPU time.
+- Only Store and Deflate entries supported by `ZipStreamReader` are accepted.
+  Signed Store data descriptors (`PK\x07\x08`, including ZIP64) are supported;
+  unsigned or encrypted Store descriptors, unsupported compression, and
+  malformed headers throw `ZipException`. The central directory is not read or
+  validated: a clean EOF or central-directory signature ends extraction, an
+  empty source is treated as an empty archive (the destination directory is
+  created), and trailing truncation after complete entries is not detected.
+- When `closeInput` is `true` (default), after argument validation the function
+  owns the source and closes it on completion and on all failures, including
+  destination preflight failures; a close failure after success is thrown,
+  while a close failure after extraction failure does not replace the primary
+  error. With `closeInput: false`, the caller must close the source on every
+  path. Negative limit arguments throw `ArgumentError` before taking ownership
+  of or closing the source.
 
 ## Reading and writing
 
@@ -422,10 +496,12 @@ sink, or handle, or writing through a read-only handle, throws `StateError`.
   `FileSystemException`, and `openReadOnly` / `openReadWrite` are not
   available. Multi-part readers and views are read-only; `updateZip` and
   `extractZip` only support single-disk archive files, while `extractZipParts`
-  supports multi-part input (`extractZip`/`extractZipParts` refuse symlink
-  entries unless `allowSymlinks: true` is passed, and never overwrite
-  directories). Encryption writing is not supported, and ZIP writing uses
-  `ZipWriter` directly over an `AsyncSink`.
+  supports multi-part input and `extractZipStream` supports sequential
+  non-seekable input. `extractZip`/`extractZipParts` refuse symlink entries
+  unless `allowSymlinks: true` is passed (and never overwrite directories);
+  `extractZipStream` cannot detect symlink entries from local headers and
+  writes them as regular files. Encryption writing is not supported, and ZIP
+  writing uses `ZipWriter` directly over an `AsyncSink`.
 
 ## Development
 
@@ -446,8 +522,8 @@ dart test -p chrome -c dart2js
 dart test -p chrome -c dart2wasm
 ```
 
-The `io_file_system_test.dart` and `io_zip_test.dart` suites are marked
-`@TestOn('vm')` and are skipped on browser and Node.js platforms. On Node.js
-with dart2wasm, Dart SDK 3.14 needs a `globalThis.location` value for
-`Uri.base`, which `fs_shim`'s in-memory backend reads through `package:path`;
-the tests install a minimal `file:` location stub in `test/src` for that case.
+The `io_*.dart` suites are marked `@TestOn('vm')` and are skipped on browser
+and Node.js platforms. On Node.js with dart2wasm, Dart SDK 3.14 needs a
+`globalThis.location` value for `Uri.base`, which `fs_shim`'s in-memory backend
+reads through `package:path`; the tests install a minimal `file:` location stub
+in `test/src` for that case.
