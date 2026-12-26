@@ -1162,6 +1162,29 @@ final class Buffer implements BufferedSource, BufferedSink {
     return RealBufferedSource(_BufferPeekSource(this));
   }
 
+  /// Selects and consumes a matching prefix in this buffer.
+  ///
+  /// Among options that are prefixes of the current buffer contents, the one
+  /// with the smallest caller-supplied index in [options] is selected and its
+  /// bytes are consumed. Returns `-1` without consuming anything when no
+  /// option matches.
+  int select(Options options) {
+    final index = _walkOptionsSync(
+      options._root,
+      (byteCount) => byteCount <= _size,
+      _byteAt,
+    );
+    if (index != -1) skip(options[index].length);
+    return index;
+  }
+
+  /// Like [select], returning the typed value from [options] at the selected
+  /// index, or `null` when nothing matches.
+  T? selectTyped<T>(TypedOptions<T> options) {
+    final index = select(options.options);
+    return index == -1 ? null : options[index];
+  }
+
   /// Flushes buffered data. This is a no-op for an in-memory buffer.
   @override
   void flush() {}

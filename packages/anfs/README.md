@@ -11,10 +11,13 @@ A cross-platform asynchronous file system for Dart built on
   `FileSystem.of(fsShimFileSystem)` (memory, browser, OPFS, sandboxed, or
   custom), and the `FsShimFileSystem` implementation.
 - **File operations** — `exists`, `metadata` / `metadataOrNull`, `list` /
-  `listRecursively`, `source` / `sink` / `appendingSink`,
+  `listRecursively`, `listOrNull`, `source` / `sink` / `appendingSink`,
   `createDirectory` / `createDirectories`, `atomicMove`, `copy`, `delete` /
   `deleteRecursively`, `canonicalize`, `createSymlink`, `openReadOnly` /
   `openReadWrite`.
+- **FileSystem decorators** — `ForwardingFileSystem` forwards all interface
+  calls to a delegate through `onPathParameter` / `onPathResult` hooks for
+  logging, path mapping, or fault injection.
 - **`Path`** — immutable normalized path value with `/`, `resolve`, `parent`,
   `name`, `segments`, `root`, `relativeTo`, and value equality.
 - **`FileMetadata`** — entity type, size, modification time, and symlink
@@ -87,6 +90,28 @@ Future<void> main() async {
   await handle.close();
 }
 ```
+
+### Listing safely and wrapping a file system
+
+- `await fs.listOrNull(dir)` (an extension on `FileSystem`, so it does not
+  require implementers of the `FileSystem` interface to add a method) collects
+  `list` into a list sorted by path string, returning `[]` for an empty
+  directory and `null` on a `FileSystemException` (missing path, not a
+  directory, or unreadable directory). Non-I/O state errors, such as `StateError`
+  from a closed `ZipFileSystem`, are propagated rather than turned into `null`.
+- `ForwardingFileSystem(delegate)` forwards every `FileSystem` method to
+  `delegate`. Subclasses can override `onPathParameter(path, functionName,
+  parameterName)` and `onPathResult(path, functionName)` to remap paths, log
+  accesses, or inject errors. Result hooks also cover `currentDirectory`,
+  `canonicalize`, `createSymlink`, `list`/`listRecursively` elements, and
+  `symlinkTarget` in metadata. `ForwardingFileSystem` also has an instance
+  `listOrNull` based on its mapped `list`. Calling `forwarding.close()` closes
+  `delegate` if it is an `AsyncCloseable` (for example a `ZipFileSystem`),
+  otherwise it is a no-op.
+- When remapping paths in the hooks, construct mapped `Path` values with a path
+  `context` matching `delegate.path` (or the caller's expected context for
+  `onPathResult`). `FileHandle` and `ZipFileSystem` implement `AsyncCloseable`,
+  so `await handle.use((h) async { ... })` closes them automatically.
 
 ### FileHandle streams
 

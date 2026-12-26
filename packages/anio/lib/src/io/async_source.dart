@@ -1,13 +1,14 @@
 part of '../../anio.dart';
 
 /// A source of bytes that supplies data asynchronously.
-abstract interface class AsyncSource {
+abstract interface class AsyncSource extends AsyncCloseable {
   /// Reads up to [byteCount] bytes from this source into [sink].
   ///
   /// Returns the number of bytes read, or `-1` if this source is exhausted.
   Future<int> read(Buffer sink, int byteCount);
 
   /// Closes this source and releases any associated resources.
+  @override
   Future<void> close();
 }
 

@@ -1,6 +1,10 @@
 ## 3.1.0
 
 - Added `RealAsyncBufferedSource.source` and `RealAsyncBufferedSink.sink` getters exposing the underlying delegate for adapters. Direct use of the delegate while the buffered wrapper is active bypasses buffering and close bookkeeping.
+- Added `Options` and `TypedOptions<T>`, plus `select`/`selectTyped` on `BufferedSource` and `AsyncBufferedSource` (and instance methods on `Buffer`, `RealBufferedSource`, and `RealAsyncBufferedSource`). Selection picks the smallest caller-supplied index among matching prefixes, consumes only on a match, and runs atomically for built-in buffered sources.
+- Added `Source.limit(byteCount, {throwIfSourceIsLonger = false})` and `AsyncSource.limit` for bounded reading. Added `IOException` as the base class of `EOFException`; `EOFException` constructors and messages are unchanged.
+- Added `BufferAsyncSource` and `BufferAsyncSink` (and `Buffer.asAsyncSource()`/`asAsyncSink()`) to adapt a shared `Buffer` to `AsyncSource`/`AsyncSink`. Closing an adapter closes only the adapter, leaving the buffer contents intact.
+- Added `Closeable` and `AsyncCloseable` interfaces and `.use(...)` scope methods. `Source`/`Sink` extend `Closeable` and `AsyncSource`/`AsyncSink` extend `AsyncCloseable` (compatible with all existing implementations). `use` always closes the resource and preserves an original callback error if closing also fails.
 
 ## 3.0.0
 

@@ -5,6 +5,8 @@
 - `position`/`reposition` support raw streams and direct `.buffer()` wrappers (`RealAsyncBufferedSource` / `RealAsyncBufferedSink`), adjusting for buffered bytes and rejecting `peek()`, nested/custom wrappers, and foreign streams. Requires `anio ^3.1.0` for the buffered delegate getters.
 - Unified source-buffer consumption for random `FileHandle.write` and streaming `sink.write`: remaining length is validated inside the queued handle task, bytes are snapshotted and consumed only after a successful write, and queued writes sharing one `Buffer` consume it in write call order. Random `write` keeps its explicit `position`; closed/read-only/negative arguments and zero-byte writes do not consume bytes.
 - `extractZipStream` now accepts unsigned Store data descriptors and encrypted ZipCrypto/WinZip AES Store data descriptors (signed or unsigned, including ZIP64) through the updated `anzip ^3.9.0` stream reader, verifying CRC/HMAC and sizes when reading to EOF while preserving existing targets on failure. At a leading `0x08074B50` word, size-matching signed descriptors take priority and unsigned-only size matches throw `ZipException`.
+- Added `FileSystem.listOrNull` as an extension method (sorted child paths, or `null` on `FileSystemException` without changing the `FileSystem` interface) and `ForwardingFileSystem` with `onPathParameter`/`onPathResult` hooks for path mapping, logging, and fault injection.
+- `FileHandle` and `ZipFileSystem` now implement `AsyncCloseable` from `anio ^3.1.0`, so they can be used with `.use(...)`.
 
 ## 0.8.0
 

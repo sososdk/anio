@@ -20,6 +20,7 @@ part 'src/errors.dart';
 part 'src/path.dart';
 part 'src/file_metadata.dart';
 part 'src/file_system.dart';
+part 'src/forwarding_file_system.dart';
 part 'src/file_source.dart';
 part 'src/file_sink.dart';
 part 'src/file_handle.dart';

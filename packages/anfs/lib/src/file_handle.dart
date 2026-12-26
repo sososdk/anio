@@ -17,7 +17,7 @@ const int _fileHandleChunkSize = 64 * 1024;
 /// new streams fail with a [StateError]) but defers closing the underlying
 /// file until all streams created by the handle have been closed; existing
 /// streams may continue to read and write while open.
-final class FileHandle with CloseGuard {
+final class FileHandle with CloseGuard implements AsyncCloseable {
   FileHandle._(this._file, this._writable);
 
   final fs.RandomAccessFile _file;
@@ -411,6 +411,7 @@ final class FileHandle with CloseGuard {
   /// open stream closes (and that stream's `close()` future observes any close
   /// error). Already-created streams may continue to read and write while open.
   /// Repeated calls return the same future.
+  @override
   Future<void> close() => closeOnce(() async {
     if (_openStreams == 0) {
       await _closeFileIfReady();

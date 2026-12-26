@@ -203,7 +203,9 @@ _ZipNode? _lookupZipNode(_ZipNode root, String normalizedPath) {
 /// ZIP directory entries keep their modification time. Symbolic link entries
 /// are exposed as regular files. Write operations throw a
 /// [FileSystemException]; [close] releases the underlying ZIP reader.
-final class ZipFileSystem with CloseGuard implements FileSystem {
+final class ZipFileSystem
+    with CloseGuard
+    implements FileSystem, AsyncCloseable {
   ZipFileSystem._(this._reader, this._root, {this._password});
 
   final ZipReader _reader;
@@ -444,5 +446,6 @@ final class ZipFileSystem with CloseGuard implements FileSystem {
   ///
   /// Repeated calls are idempotent. Close this file system after closing all
   /// entry sources obtained from [source].
+  @override
   Future<void> close() => closeOnce(_reader.close);
 }

@@ -462,6 +462,37 @@ final class RealBufferedSource with CloseGuard implements BufferedSource {
         -1;
   }
 
+  bool _requestNow(int byteCount) {
+    while (_buffer.length < byteCount) {
+      if (_readFromSource() == -1) return false;
+    }
+    return true;
+  }
+
+  /// Selects and consumes a matching option from this buffered source.
+  ///
+  /// Among matching prefixes, the option with the smallest caller-supplied
+  /// index in [options] is selected. Returns `-1` without consuming bytes
+  /// from the logical source when nothing matches. Throws a [StateError] if
+  /// this source is closed.
+  int select(Options options) {
+    checkOpen();
+    final index = _walkOptionsSync(
+      options._root,
+      _requestNow,
+      (pos) => _buffer[pos],
+    );
+    if (index != -1) _buffer.skip(options[index].length);
+    return index;
+  }
+
+  /// Like [select], returning the typed value from [options] at the selected
+  /// index, or `null` when nothing matches.
+  T? selectTyped<T>(TypedOptions<T> options) {
+    final index = select(options.options);
+    return index == -1 ? null : options[index];
+  }
+
   @override
   BufferedSource peek() {
     checkOpen();

@@ -558,6 +558,34 @@ final class RealAsyncBufferedSource
     });
   }
 
+  /// Selects and consumes a matching option as a single atomic queued
+  /// operation.
+  ///
+  /// Overlapping operations on this buffered source run either entirely
+  /// before or entirely after this selection. Among matching prefixes, the
+  /// option with the smallest caller-supplied index in [options] wins.
+  /// Returns `-1` without consuming bytes from the logical source when
+  /// nothing matches. Throws a [StateError] if this source is closed.
+  Future<int> select(Options options) async {
+    checkOpen();
+    return await _queueRead(() async {
+      final index = await _walkOptionsAsync(
+        options._root,
+        _requestNow,
+        (pos) => _buffer[pos],
+      );
+      if (index != -1) _buffer.skip(options[index].length);
+      return index;
+    });
+  }
+
+  /// Like [select], returning the typed value from [options] at the selected
+  /// index, or `null` when nothing matches.
+  Future<T?> selectTyped<T>(TypedOptions<T> options) async {
+    final index = await select(options.options);
+    return index == -1 ? null : options[index];
+  }
+
   @override
   AsyncBufferedSource peek() {
     checkOpen();

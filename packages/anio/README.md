@@ -28,8 +28,14 @@ writes, stream adapters, and incremental hashing.
   blackhole sinks.
 - **Hashing** — incremental MD5, SHA-1, SHA-256, SHA-512, and HMAC wrappers for
   synchronous and asynchronous sources and sinks.
-- **Errors** — `EOFException` for unexpected end of input. Time limits can be
-  applied at call sites with `Future.timeout` and `Stream.timeout`.
+- **Prefix selection and bounded reads** — `Options` / `TypedOptions` with
+  `select`/`selectTyped`, plus `Source.limit` / `AsyncSource.limit` wrappers.
+- **Scope and memory adapters** — `Closeable` / `AsyncCloseable` with `.use()`,
+  and `BufferAsyncSource` / `BufferAsyncSink` to connect a `Buffer` to async
+  pipelines.
+- **Errors** — `IOException` and its subtype `EOFException` for I/O boundary
+  failures. Time limits can be applied at call sites with `Future.timeout`
+  and `Stream.timeout`.
 
 ## Platform support
 
@@ -202,9 +208,12 @@ final stream = source.asStream().timeout(const Duration(seconds: 5));
 | `HashingSource`, `HashingSink` | Synchronous hashing wrappers |
 | `AsyncHashingSource`, `AsyncHashingSink` | Asynchronous hashing wrappers |
 | `HashFunction` | MD5, SHA-1, SHA-256, SHA-512, and HMAC functions |
+| `Options`, `TypedOptions<T>` | Immutable option lists for prefix `select` |
+| `BufferAsyncSource`, `BufferAsyncSink` | Async adapters backed by a shared `Buffer` |
+| `Closeable`, `AsyncCloseable` | Close contracts for `.use()` scopes |
 | `CloseGuard` | Mixin with close-state bookkeeping for custom sources, sinks, and adapters |
 | `OperationQueue` | Runs asynchronous operations one at a time in schedule order |
-| `EOFException` | Unexpected end of input |
+| `IOException`, `EOFException` | I/O failure and unexpected end of input |
 
 ### Adapters and extensions
 
@@ -219,6 +228,93 @@ final stream = source.asStream().timeout(const Duration(seconds: 5));
 - `Source.asStream({int chunkSize})` / `AsyncSource.asStream({int chunkSize})`
   — read into a byte stream.
 - `blackholeSink()` / `asyncBlackholeSink()` — discard every byte written.
+
+### Prefix selection with `Options`
+
+`Options.of` wraps a list of non-empty, unique `ByteString` prefixes in caller
+order. `select` consumes and returns the index of a matching prefix; among all
+matching prefixes it picks the **smallest caller-supplied index** (neither the
+shortest nor the longest match unless its caller index is smallest).
+`TypedOptions.of` pairs original values with encoded prefixes and works with
+`selectTyped`.
+
+```dart
+final methods = Options.of([
+  ByteString.encodeUtf8('POST '),
+  ByteString.encodeUtf8('GET '),
+]);
+final buffer = Buffer()..writeString('GET /index HTTP/1.1\r\n');
+if (buffer.select(methods) == 1) {
+  print(buffer.readString(byteCount: 6)); // /index
+}
+```
+
+When nothing matches (`-1` or `null`), no bytes are consumed from the logical
+source: bytes read ahead stay in the internal buffer. An empty `Options` list
+returns `-1` without touching the source. `Buffer`, `RealBufferedSource`, and
+`RealAsyncBufferedSource` implement `select`/`selectTyped` as atomic instance
+methods (for `RealAsyncBufferedSource`, inside a single queued operation).
+When called through an interface extension on a custom `BufferedSource` or
+`AsyncBufferedSource` implementation, selection uses several `request`/`skip`
+steps and must not overlap other operations on that source.
+
+### Bounded sources with `limit`
+
+`source.limit(byteCount, {bool throwIfSourceIsLonger = false})` (also on
+`AsyncSource`) returns a `Source`/`AsyncSource` wrapper:
+
+- It returns at most `byteCount` bytes and then reports end of input with `-1`
+  without reading past the limit. Reading fewer bytes before underlying EOF
+  throws `EOFException` (a subtype of `IOException`).
+- With `throwIfSourceIsLonger: true`, reaching the limit probes one extra byte
+  into an internal scratch buffer (never into your sink). Clean EOF returns
+  `-1`; extra data throws `IOException`, puts the wrapper into a failed state
+  (subsequent reads throw `StateError`), and leaves the rest of the delegate
+  unread beyond that single probed byte. `.buffer().exhausted()` triggers this
+  check once the limit is reached.
+- A zero-byte `read` returns `0`; negative sizes throw `RangeError`. Closing
+  the wrapper closes the underlying source once.
+
+### Using a `Buffer` with asynchronous pipelines
+
+`Buffer` itself implements only the synchronous `BufferedSource` and
+`BufferedSink` interfaces. `BufferAsyncSource` / `BufferAsyncSink` (or
+`buffer.asAsyncSource()` / `buffer.asAsyncSink()`) wrap a shared `Buffer` as an
+`AsyncSource`/`AsyncSink`, so it can be passed to `AsyncBufferedSource.readAll`
+or `AsyncBufferedSink.writeAll`:
+
+```dart
+final input = Buffer()..writeString('hello');
+final output = Buffer();
+final source = input.asAsyncSource();
+final sink = output.asAsyncSink();
+await source.buffer().readAll(sink);
+await sink.close();
+await source.close();
+print(output.readString()); // hello
+```
+
+Closing an adapter closes only the adapter; the shared `Buffer` and its
+remaining bytes stay untouched.
+
+### Scoped resources with `use()`
+
+`Source` and `Sink` extend `Closeable` (`void close()`), and `AsyncSource` and
+`AsyncSink` extend `AsyncCloseable` (`Future<void> close()`). Custom classes
+with matching `close()` signatures can implement either interface.
+
+- `resource.use((r) => ...)` on `Closeable` runs synchronously and returns `R`
+  directly (no `Future` wrapper).
+- `await resource.use((r) async => ...)` on `AsyncCloseable` awaits both the
+  action (`FutureOr<R>`) and `close()`, returning `Future<R>`. In `anfs`,
+  `FileHandle` and `ZipFileSystem` also implement `AsyncCloseable`.
+
+In both forms, `use` calls `close()` exactly once at scope exit. If the action
+succeeds and `close()` throws, the close error is thrown. If the action throws
+and `close()` also throws, the close error is discarded (Dart has no
+`addSuppressed`) and the original action error and stack trace are rethrown.
+Built-in close methods are idempotent, so closing early inside the action is
+harmless, but the resource must not be used after `use` returns.
 
 ### Custom sources and sinks
 

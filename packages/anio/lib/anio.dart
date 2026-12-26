@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert' as convert;
 import 'dart:core';
 import 'dart:core' as core;
@@ -19,7 +20,11 @@ part 'src/buffer/buffer.dart';
 part 'src/byte_string/byte_string.dart';
 part 'src/byte_string/segmented_byte_string.dart';
 part 'src/io/exceptions.dart';
+part 'src/io/closeable.dart';
 part 'src/io/close_guard.dart';
+part 'src/io/options.dart';
+part 'src/io/limit_source.dart';
+part 'src/io/buffer_async_adapter.dart';
 part 'src/io/source.dart';
 part 'src/io/sink.dart';
 part 'src/io/buffered_source.dart';

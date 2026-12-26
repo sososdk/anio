@@ -1,7 +1,7 @@
 part of '../../anio.dart';
 
 /// A destination for bytes that accepts data asynchronously.
-abstract interface class AsyncSink {
+abstract interface class AsyncSink extends AsyncCloseable {
   /// Writes [byteCount] bytes from [source] to this sink and consumes them.
   ///
   /// Implementations consume bytes from [source] only as they accept them. If
@@ -14,6 +14,7 @@ abstract interface class AsyncSink {
   Future<void> flush();
 
   /// Closes this sink and releases any associated resources.
+  @override
   Future<void> close();
 }
 

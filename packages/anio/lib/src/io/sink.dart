@@ -1,7 +1,7 @@
 part of '../../anio.dart';
 
 /// A destination for bytes that accepts data synchronously.
-abstract interface class Sink {
+abstract interface class Sink extends Closeable {
   /// Writes [byteCount] bytes from [source] to this sink and consumes them.
   ///
   /// Implementations consume bytes from [source] only as they accept them. If
@@ -13,6 +13,7 @@ abstract interface class Sink {
   void flush();
 
   /// Closes this sink and releases any associated resources.
+  @override
   void close();
 }
 
