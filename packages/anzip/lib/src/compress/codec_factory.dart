@@ -1,4 +1,4 @@
-import 'compression_engine.dart';
+import 'package:anio/compression.dart' show CompressionCodec;
 import 'codec_factory_pure.dart'
     if (dart.library.io) 'codec_factory_io.dart'
     as platform;

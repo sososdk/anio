@@ -15,6 +15,8 @@ import 'package:meta/meta.dart' show protected;
 
 import 'src/buffer/segment.dart';
 import 'src/buffer/segment_pool.dart';
+import 'src/compress/deflate.dart';
+import 'src/compress/inflate.dart';
 
 part 'src/buffer/buffer.dart';
 part 'src/byte_string/byte_string.dart';
@@ -41,6 +43,11 @@ part 'src/io/real_async_buffered_sink.dart';
 part 'src/io/forwarding.dart';
 part 'src/io/blackhole.dart';
 part 'src/adapters/stream_adapters.dart';
+part 'src/compress/compress_common.dart';
+part 'src/compress/deflate_sink.dart';
+part 'src/compress/gzip_sink.dart';
+part 'src/compress/inflater_source.dart';
+part 'src/compress/gzip_source.dart';
 part 'src/hash/hash_function.dart';
 part 'src/hash/hashing_source.dart';
 part 'src/hash/hashing_sink.dart';

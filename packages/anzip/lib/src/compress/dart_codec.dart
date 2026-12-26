@@ -1,6 +1,4 @@
-import 'compression_engine.dart';
-import 'deflate.dart';
-import 'inflate.dart';
+import 'package:anio/compression.dart';
 
 /// Pure Dart compression codec using [DartInflateEngine] and
 /// [DartDeflateEngine].

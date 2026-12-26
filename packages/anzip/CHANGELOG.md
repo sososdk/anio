@@ -5,6 +5,7 @@
 - Added `ZipStreamReader.fromParts(List<AsyncSource> parts, {bool closeInput = true, String? password})` for sequential streaming over multiple ordered part sources (byte-split or multi-volume output) as one continuous stream: local headers, data, and descriptors can cross part boundaries, optional leading `PK\x07\x08` spanning markers are skipped once, empty parts are skipped, and `closeInput` closes or leaves open all parts per the existing reader contract.
 
 - Added 7-Zip 26.06 interop fixture coverage for streamed signed data-descriptor archives (`7zz a -tzip -an -so -mm=Deflate`): `ZipStreamReader` reads the archive sequentially and `ZipStreamReader.fromParts` reads it as split byte parts, including cuts inside descriptors.
+- Pure-Dart incremental DEFLATE engine files now live in `anio` and are imported from `package:anio/compression.dart` (now requires `anio: ^3.1.0` for `package:anio/compression.dart`); VM `RawZLibFilter` codec selection, public APIs, and ZIP compression behavior are unchanged.
 
 ## 3.8.0
 

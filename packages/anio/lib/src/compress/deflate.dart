@@ -132,8 +132,7 @@ final class DartDeflateEngine implements DeflateEngine {
       if (distance != 0) {
         bits += deflateLengthExtra[symbol - 257];
         final distanceCode = _distanceCode(distance);
-        bits +=
-            deflateFixedDistanceLengths[distanceCode] +
+        bits += deflateFixedDistanceLengths[distanceCode] +
             deflateDistanceExtra[distanceCode];
       }
     }
@@ -509,6 +508,34 @@ final class DartDeflateEngine implements DeflateEngine {
     combined.setAll(0, _history);
     combined.setAll(_history.length, block);
     _history = combined.sublist(total - _windowSize);
+  }
+
+  /// Flushes all pending uncompressed input into non-final DEFLATE blocks and
+  /// appends a byte-aligning empty stored block, keeping the stream open.
+  ///
+  /// The returned bytes are all compressed bytes produced by this flush.
+  /// More data can be supplied with [addInput] after calling [syncFlush].
+  /// Aggressive flushing reduces the compression ratio.
+  ///
+  /// Throws a [StateError] if this engine is closed or input is already
+  /// finished.
+  Uint8List syncFlush() {
+    if (_closed) throw StateError('deflater is closed');
+    if (_finishedInput || _done) throw StateError('input already finished');
+    if (_pending.isNotEmpty) {
+      final all = Uint8List.fromList(_pending);
+      _pending.clear();
+      var offset = 0;
+      while (offset < all.length) {
+        final end =
+            offset + _blockSize < all.length ? offset + _blockSize : all.length;
+        _compressBlock(Uint8List.sublistView(all, offset, end),
+            finalBlock: false);
+        offset = end;
+      }
+    }
+    _writeStoredBlock(Uint8List(0), finalBlock: false);
+    return _writer.takeBytes();
   }
 
   @override

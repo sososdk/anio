@@ -1,5 +1,4 @@
-import 'package:anzip/src/compress/huffman_builder.dart';
-import 'package:anzip/src/compress/tables.dart';
+import 'package:anio/compression.dart';
 import 'package:test/test.dart';
 
 int _kraft(List<int> lengths, int maxBits) {

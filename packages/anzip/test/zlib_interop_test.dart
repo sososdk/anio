@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:anzip/src/compress/compression_engine.dart';
+import 'package:anio/compression.dart';
 import 'package:anzip/src/compress/dart_codec.dart';
 import 'package:anzip/src/compress/zlib_codec.dart';
 import 'package:test/test.dart';

@@ -305,9 +305,8 @@ final class DartInflateEngine implements InflateEngine {
       }
       _literalDecoder = HuffmanDecoder.fromLengths(literalLengths);
       final hasDistanceCodes = distanceLengths.any((length) => length != 0);
-      _distanceDecoder = hasDistanceCodes
-          ? HuffmanDecoder.fromLengths(distanceLengths)
-          : null;
+      _distanceDecoder =
+          hasDistanceCodes ? HuffmanDecoder.fromLengths(distanceLengths) : null;
       _state = _InflateState.symbols;
       return true;
     } on _NeedInput {

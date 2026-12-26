@@ -13,10 +13,9 @@ import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:anio/anio.dart';
+import 'package:anio/compression.dart';
 
 import 'src/compress/codec_factory.dart';
-import 'src/compress/compression_engine.dart';
-import 'src/compress/inflate.dart';
 import 'src/crc32.dart';
 import 'src/zip/aes_ctr_counter.dart';
 import 'src/zip/zip_exception.dart';

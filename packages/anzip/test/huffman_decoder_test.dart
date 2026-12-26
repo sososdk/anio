@@ -1,8 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:anzip/src/compress/bit_io.dart';
-import 'package:anzip/src/compress/huffman.dart';
-import 'package:anzip/src/compress/tables.dart';
+import 'package:anio/compression.dart';
 import 'package:test/test.dart';
 
 void main() {

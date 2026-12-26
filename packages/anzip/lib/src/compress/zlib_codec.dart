@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'compression_engine.dart';
+import 'package:anio/compression.dart'
+    show CompressionCodec, DeflateEngine, InflateEngine;
 
 /// Compression codec backed by `dart:io`'s [RawZLibFilter].
 ///

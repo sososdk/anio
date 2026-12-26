@@ -33,6 +33,11 @@ writes, stream adapters, and incremental hashing.
 - **Scope and memory adapters** — `Closeable` / `AsyncCloseable` with `.use()`,
   and `BufferAsyncSource` / `BufferAsyncSink` to connect a `Buffer` to async
   pipelines.
+- **Streaming compression** — pure-Dart `GzipSource`/`AsyncGzipSource`,
+  `GzipSink`/`AsyncGzipSink`, `InflaterSource`/`AsyncInflaterSource`, and
+  `DeflaterSink`/`AsyncDeflaterSink` with zlib or raw DEFLATE framing and
+  sync-flush support, running on VM and Web (`dart2js`/`dart2wasm`) without
+  `dart:io`. Low-level engine interfaces are in `package:anio/compression.dart`.
 - **Errors** — `IOException` and its subtype `EOFException` for I/O boundary
   failures. Time limits can be applied at call sites with `Future.timeout`
   and `Stream.timeout`.
@@ -208,6 +213,8 @@ final stream = source.asStream().timeout(const Duration(seconds: 5));
 | `HashingSource`, `HashingSink` | Synchronous hashing wrappers |
 | `AsyncHashingSource`, `AsyncHashingSink` | Asynchronous hashing wrappers |
 | `HashFunction` | MD5, SHA-1, SHA-256, SHA-512, and HMAC functions |
+| `GzipSource`, `AsyncGzipSource`, `GzipSink`, `AsyncGzipSink` | Single-member GZIP streams |
+| `InflaterSource`, `AsyncInflaterSource`, `DeflaterSink`, `AsyncDeflaterSink` | zlib (default) or raw DEFLATE streams |
 | `Options`, `TypedOptions<T>` | Immutable option lists for prefix `select` |
 | `BufferAsyncSource`, `BufferAsyncSink` | Async adapters backed by a shared `Buffer` |
 | `Closeable`, `AsyncCloseable` | Close contracts for `.use()` scopes |
@@ -257,6 +264,89 @@ methods (for `RealAsyncBufferedSource`, inside a single queued operation).
 When called through an interface extension on a custom `BufferedSource` or
 `AsyncBufferedSource` implementation, selection uses several `request`/`skip`
 steps and must not overlap other operations on that source.
+
+### Gzip and Deflate streams
+
+Pure-Dart streaming wrappers run on the VM and on Web (`dart2js`/`dart2wasm`)
+without `dart:io`:
+
+- `GzipSink` / `AsyncGzipSink` and `GzipSource` / `AsyncGzipSource` write and
+  read single-member RFC 1952 GZIP streams.
+- `DeflaterSink` / `AsyncDeflaterSink` and `InflaterSource` /
+  `AsyncInflaterSource` default to **zlib** framing (`nowrap: false`, RFC 1950
+  2-byte header and Adler-32 trailer). Pass `nowrap: true` for raw DEFLATE
+  (RFC 1951). zlib preset dictionaries (`FDICT`) are not supported and throw
+  `IOException`. Compression `level` is `0..9` (default `6`).
+- Extensions mirror the class names: `Source.gzip()` / `AsyncSource.gzip()`,
+  `Sink.gzip({level})`, `Sink.deflate({level, nowrap})` (and `AsyncSink`),
+  `Source.inflate({nowrap})` (and `AsyncSource`). Because `Buffer` implements
+  both `Source` and `Sink`, calling `.gzip()` directly on a `Buffer` is
+  ambiguous — use `GzipSource(buf)` / `GzipSink(buf)` or a `Source`/`Sink`
+  typed reference (shown below).
+
+```dart
+// Synchronous roundtrip using .use() to guarantee close/flush.
+final compressed = Buffer();
+GzipSink(compressed).buffer().use((sink) {
+  sink.writeString('hello gzip');
+});
+
+final input = Buffer()..writeBytes(compressed.readByteArray());
+final text = GzipSource(input).buffer().use((s) => s.readString());
+```
+
+```dart
+// Asynchronous streaming from an AsyncSource (such as an anfs file source).
+final compressed = Buffer();
+final sink = AsyncGzipSink(compressed.asAsyncSink()).buffer();
+await sink.use((b) async {
+  await b.writeString('hello async gzip');
+});
+final text = await AsyncGzipSource(compressed.asAsyncSource())
+    .buffer()
+    .use((s) => s.readString());
+```
+
+Semantics and boundaries:
+
+- **Sync flush** — `flush()` on `DeflaterSink` / `GzipSink` (and async variants)
+  emits all currently buffered input using a DEFLATE sync flush and flushes the
+  downstream sink, so a streaming consumer can read written bytes immediately
+  without closing the compressor. Frequent flushing reduces compression ratio.
+- **Close** — `close()` finishes the deflate stream and writes the trailer
+  (CRC-32 + ISIZE for GZIP; Adler-32 for zlib) before closing the downstream
+  sink. Even if finishing or trailer writing fails, downstream `close()` and
+  engine cleanup still run and the first error is rethrown. Close is idempotent
+  and integrates with `.use()`.
+- **Source `Buffer` consumption and failure state** — compression sinks consume
+  source `Buffer` bytes per processed chunk once its compressed output is
+  written and complete segments emitted downstream. If a downstream write or
+  flush fails, the compressor is already advanced and enters a failed state:
+  subsequent `write`/`flush` calls throw `StateError` (do not retry failed writes
+  on the same compressor instance). Do not call methods concurrently on the
+  same wrapper instance.
+- **Verification and errors** — `GzipSource` validates magic and method, and
+  verifies `FHCRC` (if flagged) and trailer CRC-32 and ISIZE before returning
+  `-1` (reading to `-1` guarantees checksum verification). It is strictly
+  **single-member**: trailing bytes after the trailer, including a second
+  concatenated GZIP member, throw `IOException`. `InflaterSource` verifies zlib
+  Adler-32 before `-1`. Truncated inputs throw `EOFException` (an `IOException`
+  subtype); format, header, and checksum mismatches throw `IOException`. After
+  any read error (decode/verification failure or upstream I/O error) the source
+  enters a failed state and later `read`
+  calls throw `StateError`. Early `close()` skips trailer verification and
+  closes the upstream source.
+- **Framing with trailing bytes** — `InflaterSource` and `AsyncInflaterSource`
+  expose `takeRemainingCompressed()` (callable once `read` has returned `-1`;
+  performs no I/O and clears its result on first call). If a raw
+  `Source`/`AsyncSource` was passed, it returns all already-pulled trailing bytes
+  (both engine leftover and unread bytes in its private buffered wrapper) so
+  none are lost. If a `BufferedSource`/`AsyncBufferedSource` was passed, only
+  engine leftover is returned and the caller's own buffer is left readable.
+- **Low-level engines** — `package:anio/compression.dart` exports the pure-Dart
+  `InflateEngine`/`DeflateEngine` interfaces, `DartInflateEngine` (with
+  `takeRemainingInput()`), `DartDeflateEngine` (with `syncFlush()`), and
+  bit/Huffman helpers. These are not re-exported from `package:anio/anio.dart`.
 
 ### Bounded sources with `limit`
 
@@ -400,7 +490,8 @@ run.
 - `Sink.write` and `AsyncSink.write` implementations consume bytes from the
   source only as they accept them, so a failed write leaves the unaccepted
   bytes in the source.
-- File system access, sockets, and compression are not part of this release.
+- File system access and sockets are not part of this release; streaming
+  compression is provided by the Gzip/Deflate wrappers above.
 
 ## Development
 
