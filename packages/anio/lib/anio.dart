@@ -17,6 +17,12 @@ import 'src/buffer/segment.dart';
 import 'src/buffer/segment_pool.dart';
 import 'src/compress/deflate.dart';
 import 'src/compress/inflate.dart';
+import 'package:pointycastle/api.dart'
+    show BlockCipher, KeyParameter, ParametersWithIV, StreamCipher;
+import 'package:pointycastle/block/aes.dart' show AESEngine;
+import 'package:pointycastle/block/modes/cbc.dart' show CBCBlockCipher;
+import 'package:pointycastle/stream/chacha7539.dart' show ChaCha7539Engine;
+import 'package:pointycastle/stream/sic.dart' show SICStreamCipher;
 
 part 'src/buffer/buffer.dart';
 part 'src/byte_string/byte_string.dart';
@@ -51,3 +57,6 @@ part 'src/compress/gzip_source.dart';
 part 'src/hash/hash_function.dart';
 part 'src/hash/hashing_source.dart';
 part 'src/hash/hashing_sink.dart';
+part 'src/cipher/cipher_engine.dart';
+part 'src/cipher/cipher_source.dart';
+part 'src/cipher/cipher_sink.dart';

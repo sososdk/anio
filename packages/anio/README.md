@@ -38,7 +38,13 @@ writes, stream adapters, and incremental hashing.
   `DeflaterSink`/`AsyncDeflaterSink` with zlib or raw DEFLATE framing and
   sync-flush support, running on VM and Web (`dart2js`/`dart2wasm`) without
   `dart:io`. Low-level engine interfaces are in `package:anio/compression.dart`.
-- **Errors** — `IOException` and its subtype `EOFException` for I/O boundary
+- **Streaming encryption** — `CipherSource`/`AsyncCipherSource` and
+  `CipherSink`/`AsyncCipherSink` over pluggable `CipherEngine` instances, with
+  built-in AES-CTR, AES-CBC-PKCS7, ChaCha20 (RFC 7539), and AES-GCM engines on
+  VM and Web via pure-Dart `pointycastle` primitives (no `dart:io`, PointyCastle
+  types not exposed in `anio` signatures).
+- **Errors** — `IOException` and its subtypes `EOFException` and
+  `CipherException` for I/O boundary and cryptographic
   failures. Time limits can be applied at call sites with `Future.timeout`
   and `Stream.timeout`.
 
@@ -215,6 +221,8 @@ final stream = source.asStream().timeout(const Duration(seconds: 5));
 | `HashFunction` | MD5, SHA-1, SHA-256, SHA-512, and HMAC functions |
 | `GzipSource`, `AsyncGzipSource`, `GzipSink`, `AsyncGzipSink` | Single-member GZIP streams |
 | `InflaterSource`, `AsyncInflaterSource`, `DeflaterSink`, `AsyncDeflaterSink` | zlib (default) or raw DEFLATE streams |
+| `CipherSource`, `AsyncCipherSource`, `CipherSink`, `AsyncCipherSink` | Pluggable streaming cipher wrappers |
+| `CipherEngine`, `CipherEngines`, `CipherException` | Streaming cipher engine contract, built-ins, and error |
 | `Options`, `TypedOptions<T>` | Immutable option lists for prefix `select` |
 | `BufferAsyncSource`, `BufferAsyncSink` | Async adapters backed by a shared `Buffer` |
 | `Closeable`, `AsyncCloseable` | Close contracts for `.use()` scopes |
@@ -348,6 +356,79 @@ Semantics and boundaries:
   `takeRemainingInput()`), `DartDeflateEngine` (with `syncFlush()`), and
   bit/Huffman helpers. These are not re-exported from `package:anio/anio.dart`.
 
+### Streaming encryption with `CipherSource` and `CipherSink`
+
+`CipherSource`/`AsyncCipherSource` and `CipherSink`/`AsyncCipherSink` apply a
+pluggable `CipherEngine` to any `Source`/`AsyncSource` or `Sink`/`AsyncSink`.
+Convenience extensions are available as `.cipherSource(engine)` and
+`.cipherSink(engine)` on `Source`/`AsyncSource` and `Sink`/`AsyncSink` (names are
+distinct, so there is no `Buffer` extension ambiguity). Built-in engines come
+from `CipherEngines`:
+
+- `aesCtr(key, nonce, forEncryption)` — AES-128/192/256 in standard big-endian
+  counter mode (`key` 16/24/32 bytes, `nonce` 16-byte initial counter block used
+  first, then incremented big-endian). `finish()` returns no extra bytes.
+- `aesCbcPkcs7(key, iv, forEncryption)` — AES-CBC with PKCS#7 padding (`key`
+  16/24/32, `iv` 16 bytes). Decryption holds back the final block until
+  `finish()` validates padding with a fixed-iteration check.
+- `chacha20(key, nonce, forEncryption)` — ChaCha20 per RFC 7539 (20 rounds,
+  `key` 32 bytes, `nonce` 12 bytes). The 32-bit block counter starts at **0**.
+- `aesGcm(key, nonce, {aad = const [], forEncryption})` — AES-GCM with a fixed
+  16-byte authentication tag and optional AAD (`key` 16/24/32, `nonce` non-empty
+  — 12 bytes recommended and fastest, other lengths derive `J0` via GHASH).
+  Encryption appends the tag in `finish()`; decryption holds tag bytes back and
+  verifies before returning the final bytes. Implemented directly over the AES
+  block primitive for NIST SP800-38D behavior independent of chunk sizes.
+
+`CipherEngine` can also be implemented by your own class (`update`, `finish`,
+`dispose`) and passed to the wrappers. All `CipherEngines` inputs validate byte
+values `0..255` and lengths (`ArgumentError` / `RangeError`), and key/nonce/AAD
+inputs are copied defensively. PointyCastle types do not appear in `anio`'s
+public signatures.
+
+```dart
+final key = ByteString.decodeHex('00112233445566778899aabbccddeeff').toByteArray();
+final nonce = Uint8List(12); // all-zero 12-byte nonce (demo only)
+
+final encrypted = Buffer();
+final encSink =
+    CipherSink(encrypted, CipherEngines.aesGcm(key: key, nonce: nonce, forEncryption: true)).buffer();
+encSink.use((b) => b.writeString('hello cipher'));
+
+final plain = CipherSource(
+  Buffer()..writeBytes(encrypted.readByteArray()),
+  CipherEngines.aesGcm(key: key, nonce: nonce, forEncryption: false),
+).buffer().use((s) => s.readString());
+```
+
+Behavior and **security boundaries**:
+
+- **Authentication before trust (critical)** — stream decryption may emit
+  earlier plaintext blocks from `read` **before** `finish()` verifies the final
+  AES-GCM tag or PKCS#7 padding. If `read` throws (e.g. `CipherException`), you
+  **must discard every plaintext byte already produced by this source**.
+  Reading to `-1` guarantees final tag/padding verification passed.
+- **Prefer AEAD** — `aesCbcPkcs7` padding validation does not provide message
+  authentication (padding-oracle risk); `aesCtr` and `chacha20` are unauthenticated
+  stream modes. Never reuse a key/nonce pair for AES-GCM encryption.
+- **Sink lifecycle and flush** — `CipherSink.write` consumes source `Buffer`
+  bytes per chunk after that chunk's output is written and complete segments
+  emitted. `flush()` only flushes already-produced bytes downstream: it does
+  **not** emit final padding or tags. `close()` runs `engine.finish()` (emitting
+  tag/padding), closes downstream, and disposes the engine; downstream close and
+  engine dispose still run if `finish()` fails, with first error propagated.
+  Failed writes poison the sink (`StateError` on later `write`/`flush`).
+- **Source lifecycle** — `read` consumes the upstream source until EOF and calls
+  `finish()` once before returning `-1`. If ciphertext is embedded inside a
+  larger stream, bound the source first with `source.limit(ciphertextLength)` so
+  framing bytes after it are not consumed. Early `close()` closes upstream and
+  disposes the engine without running `finish()` (no tag check on early close).
+- **Errors and failure state** — authentication/padding/length failures throw
+  `CipherException` (`IOException` subtype, optional `cause`). Any failure
+  during `read` or `write` (including upstream/downstream errors) marks that
+  wrapper failed and later calls throw `StateError`. Wrappers do not serialize
+  overlapping calls: do not call methods concurrently or drive `engine` directly
+  while the wrapper is active.
 ### Bounded sources with `limit`
 
 `source.limit(byteCount, {bool throwIfSourceIsLonger = false})` (also on
