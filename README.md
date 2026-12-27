@@ -9,6 +9,7 @@ Pure Dart packages workspace managed with [Dart pub workspaces](https://dart.dev
 | [`anio`](packages/anio) | 3.1.0 | Pure Dart I/O library: byte strings, segmented buffers, sync/async sources and sinks, hashing |
 | [`anfs`](packages/anfs) | 0.9.0 | Cross-platform asynchronous file system built on fs_shim, integrated with anio and anzip, with safe ZIP extraction (including sequential streams) |
 | [`anzip`](packages/anzip) | 3.9.0 | Pure Dart ZIP archive reader and writer with streaming Store/Deflate, ZipCrypto/AES encryption and decryption, sequential (including multi-part) and multi-disk reads, multi-volume writes, ZIP64, safe path validation, anio integration, and VM adapters |
+| [`disk_cache`](packages/disk_cache) | 2.0.0 | OkHttp-style asynchronous disk LRU cache for anfs/anio with multi-value entries, snapshots, editors, and a crash-safe journal |
 | [`anio_example`](packages/anio_example) | 0.1.0 | Example package used to verify the workspace setup |
 
 ## Requirements
