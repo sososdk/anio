@@ -1,0 +1,24 @@
+# Changelog
+
+## 2.0.0
+
+- Initial release of the OkHttp-style HTTP cache manager built on `disk_cache`
+  2.x, `anfs`, and `anio`.
+- Added `DiskCacheManager` with `fetch`, `cache`, `get<T>`, `exists`, `remove`,
+  `clear`/`evictAll`, `flush`, `close`, `delete`, `urls`, size/capacity
+  getters, and request/hit/network/write statistics.
+- Added OkHttp-style `CacheControl` parsing, `CacheStrategy` evaluation, HTTP
+  date parsing, `Vary` matching, conditional requests, and `304 Not Modified`
+  response merging.
+- Added `CachePolicy` with explicit TTL, absolute expiration time, never-expire
+  entries, and request modes (`normal`, `cacheOnly`, `networkOnly`, `refresh`).
+- Added injectable `Fetcher`, `Options`, `CacheResponse`, `Transformer`,
+  progress callbacks, single-flight cacheable downloads, and concurrency
+  limiting.
+- Added VM-only `HttpFetcher` backed by `dart:io` `HttpClient`; the core library
+  stays platform-independent.
+- Stores one entry per URL (a `Vary` mismatch misses and is replaced by the
+  newer cacheable response). A `304 Not Modified` update rewrites the entry and
+  buffers the cached body in memory while updating metadata. Follows OkHttp's
+  private-cache model: `s-maxage` and `immutable` are parsed but do not change
+  freshness, and `Authorization` has no special caching rule.

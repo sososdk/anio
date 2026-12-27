@@ -1,0 +1,20 @@
+name: disk_cache_manager
+description: OkHttp-style HTTP cache manager for anio/disk_cache with Cache-Control strategy, Fetcher integration, TTL and never-expiring entries.
+version: 2.0.0
+# repository: https://github.com/<owner>/anio  # TODO: fill in before publishing
+
+environment:
+  sdk: ^3.12.0
+
+resolution: workspace
+
+dependencies:
+  anfs: ^0.9.0
+  anio: ^3.1.0
+  crypto: ^3.0.6
+  disk_cache: ^2.0.0
+
+dev_dependencies:
+  fs_shim: ^2.8.2
+  lints: ^6.1.0
+  test: ^1.34.0
