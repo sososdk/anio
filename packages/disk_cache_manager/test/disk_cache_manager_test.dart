@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:anfs/anfs.dart';
 import 'package:anio/anio.dart' hide Options;
+import 'package:clock/clock.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:disk_cache_manager/disk_cache_manager.dart';
 import 'package:test/test.dart';
@@ -66,6 +67,10 @@ void main() {
     now = DateTime.utc(2026, 1, 15, 12).millisecondsSinceEpoch;
   });
 
+  void testClock(String description, Future<void> Function() body) {
+    test(description, () => withClock(Clock(clock), body));
+  }
+
   Future<DiskCacheManager> open(
     FakeFetcher fetcher, {
     String directory = '/cache',
@@ -79,11 +84,10 @@ void main() {
     maxSize: maxSize,
     maxEntries: maxEntries,
     maxConcurrent: maxConcurrent,
-    clock: clock,
   );
 
   group('open and lifecycle', () {
-    test('validates arguments and exposes getters', () async {
+    testClock('validates arguments and exposes getters', () async {
       await expectLater(
         openManager(fs, fetcher: FakeFetcher.simple(), maxConcurrent: 0),
         throwsRangeError,
@@ -114,7 +118,7 @@ void main() {
       expect(fetcher.closeCount, 1);
     });
 
-    test('rejects calls after close', () async {
+    testClock('rejects calls after close', () async {
       final manager = await open(FakeFetcher.simple(body: 'hi'));
       await manager.close();
       await expectLater(manager.fetch(_url), throwsStateError);
@@ -131,7 +135,7 @@ void main() {
       await expectLater(manager.urls(), throwsStateError);
     });
 
-    test('use() closes the manager', () async {
+    testClock('use() closes the manager', () async {
       final manager = await open(FakeFetcher.simple(body: 'hi'));
       final result = await manager.use((opened) async {
         final response = await opened.fetch(_url);
@@ -143,7 +147,7 @@ void main() {
       expect(manager.isClosed, isTrue);
     });
 
-    test('validates options before network or counting', () async {
+    testClock('validates options before network or counting', () async {
       final fetcher = FakeFetcher.simple(body: 'hi');
       final manager = await open(fetcher);
       addTearDown(() => _closeQuietly(manager));
@@ -167,7 +171,7 @@ void main() {
   });
 
   group('fetch, cache and get', () {
-    test('fetch caches and hits with headers, code, and bytes', () async {
+    testClock('fetch caches and hits with headers, code, and bytes', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         return fakeResponse(
           url,
@@ -214,7 +218,7 @@ void main() {
       expect(manager.writeCount, 1);
     });
 
-    test('get transformer and cache() share the cached entry', () async {
+    testClock('get transformer and cache() share the cached entry', () async {
       final fetcher = FakeFetcher.simple(
         body: 'hello',
         headers: {
@@ -244,59 +248,65 @@ void main() {
       expect(manager.networkCount, 2);
     });
 
-    test('preserves unknown length and returns actual cached length', () async {
-      final fetcher = FakeFetcher((url, options, index) async {
-        return fakeResponse(
-          url,
-          headers: {
-            'Cache-Control': ['max-age=3600'],
-            'Date': [_httpDate(now)],
+    testClock(
+      'preserves unknown length and returns actual cached length',
+      () async {
+        final fetcher = FakeFetcher((url, options, index) async {
+          return fakeResponse(
+            url,
+            headers: {
+              'Cache-Control': ['max-age=3600'],
+              'Date': [_httpDate(now)],
+            },
+            bytes: [1, 2, 3, 4, 5],
+            length: -1,
+          );
+        });
+        final manager = await open(fetcher);
+        addTearDown(() => _closeQuietly(manager));
+
+        final first = await manager.fetch(_url);
+        expect(first.length, -1);
+        expect(await _readBytes(first.body), [1, 2, 3, 4, 5]);
+        await first.close();
+        final second = await manager.fetch(_url);
+        expect(second.fromCache, isTrue);
+        expect(second.length, 5);
+        expect(await _readBytes(second.body), [1, 2, 3, 4, 5]);
+        await second.close();
+      },
+    );
+
+    testClock(
+      'freezes CacheResponse headers and makes close idempotent',
+      () async {
+        final input = <String, List<String>>{
+          'X-A': ['1'],
+        };
+        var closes = 0;
+        final response = CacheResponse(
+          _url,
+          'GET',
+          input,
+          200,
+          0,
+          const Stream<List<int>>.empty(),
+          onClose: () async {
+            closes++;
           },
-          bytes: [1, 2, 3, 4, 5],
-          length: -1,
         );
-      });
-      final manager = await open(fetcher);
-      addTearDown(() => _closeQuietly(manager));
+        input['X-A']!.add('2');
+        input['X-B'] = ['3'];
+        expect(response.headers['X-A'], ['1']);
+        expect(response.headers.containsKey('X-B'), isFalse);
+        expect(() => response.headers['X-C'] = ['4'], throwsUnsupportedError);
+        await response.close();
+        await response.close();
+        expect(closes, 1);
+      },
+    );
 
-      final first = await manager.fetch(_url);
-      expect(first.length, -1);
-      expect(await _readBytes(first.body), [1, 2, 3, 4, 5]);
-      await first.close();
-      final second = await manager.fetch(_url);
-      expect(second.fromCache, isTrue);
-      expect(second.length, 5);
-      expect(await _readBytes(second.body), [1, 2, 3, 4, 5]);
-      await second.close();
-    });
-
-    test('freezes CacheResponse headers and makes close idempotent', () async {
-      final input = <String, List<String>>{
-        'X-A': ['1'],
-      };
-      var closes = 0;
-      final response = CacheResponse(
-        _url,
-        'GET',
-        input,
-        200,
-        0,
-        const Stream<List<int>>.empty(),
-        onClose: () async {
-          closes++;
-        },
-      );
-      input['X-A']!.add('2');
-      input['X-B'] = ['3'];
-      expect(response.headers['X-A'], ['1']);
-      expect(response.headers.containsKey('X-B'), isFalse);
-      expect(() => response.headers['X-C'] = ['4'], throwsUnsupportedError);
-      await response.close();
-      await response.close();
-      expect(closes, 1);
-    });
-
-    test('caches cacheable status codes but not 500 or 204', () async {
+    testClock('caches cacheable status codes but not 500 or 204', () async {
       final notFound = FakeFetcher(
         (url, options, index) async => fakeResponse(
           url,
@@ -364,7 +374,7 @@ void main() {
       expect(noContent.callCount, 2);
     });
 
-    test(
+    testClock(
       'non-GET is not cached and invalidating methods remove entries',
       () async {
         final fetcher = FakeFetcher((url, options, index) async {
@@ -408,7 +418,7 @@ void main() {
       },
     );
 
-    test(
+    testClock(
       'reports progress for cached network bodies and plain responses',
       () async {
         final fetcher = FakeFetcher((url, options, index) async {
@@ -472,7 +482,7 @@ void main() {
       },
     );
 
-    test('reports progress with unknown total length', () async {
+    testClock('reports progress with unknown total length', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         return fakeResponse(
           url,
@@ -501,7 +511,7 @@ void main() {
   });
 
   group('Vary and cache directives', () {
-    test('Vary mismatch misses and replaces the entry', () async {
+    testClock('Vary mismatch misses and replaces the entry', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         final lang = options.headers['Accept-Language']?.first ?? 'none';
         return fakeResponse(
@@ -568,7 +578,7 @@ void main() {
       expect(manager.entryCount, 1);
     });
 
-    test('Vary star is never cached', () async {
+    testClock('Vary star is never cached', () async {
       final fetcher = FakeFetcher(
         (url, options, index) async => fakeResponse(
           url,
@@ -592,7 +602,7 @@ void main() {
       expect(fetcher.callCount, 2);
     });
 
-    test('response and request no-store prevent caching', () async {
+    testClock('response and request no-store prevent caching', () async {
       final responseNoStore = FakeFetcher(
         (url, options, index) async => fakeResponse(
           url,
@@ -642,7 +652,7 @@ void main() {
       expect(m2.writeCount, 0);
     });
 
-    test('no-store is not overridden by neverExpires', () async {
+    testClock('no-store is not overridden by neverExpires', () async {
       final fetcher = FakeFetcher(
         (url, options, index) async => fakeResponse(
           url,
@@ -668,7 +678,7 @@ void main() {
   });
 
   group('HTTP freshness, 304 merging and modes', () {
-    test(
+    testClock(
       'fresh hit, conditional 304 merge, and updated cache metadata',
       () async {
         final requests = <Options>[];
@@ -756,7 +766,7 @@ void main() {
       },
     );
 
-    test(
+    testClock(
       'stale response without validators replaces the cache entry',
       () async {
         final requests = <Options>[];
@@ -785,71 +795,77 @@ void main() {
       },
     );
 
-    test('max-stale serves stale cached entries with Warning 110', () async {
-      final fetcher = FakeFetcher(
-        (url, options, index) async => fakeResponse(
-          url,
-          headers: {
-            'Cache-Control': ['max-age=60'],
-            'Date': [_httpDate(now - 70 * _second)],
-          },
-          bytes: [1],
-        ),
-      );
-      final manager = await open(fetcher);
-      addTearDown(() => _closeQuietly(manager));
-      await manager.cache(_url);
-      final response = await manager.fetch(
-        _url,
-        options: const Options(
-          headers: {
-            'Cache-Control': ['max-stale=20'],
-          },
-        ),
-      );
-      expect(response.fromCache, isTrue);
-      expect(response.headers['Warning'], [
-        '110 HttpURLConnection "Response is stale"',
-      ]);
-      expect(await _readBytes(response.body), [1]);
-      await response.close();
-      expect(fetcher.callCount, 1);
-      expect(manager.hitCount, 1);
-    });
-
-    test('CacheMode.networkOnly bypasses cache and stores response', () async {
-      final fetcher = FakeFetcher((url, options, index) async {
-        return fakeResponse(
-          url,
-          headers: {
-            'Cache-Control': ['max-age=3600'],
-            'Date': [_httpDate(now)],
-          },
-          bytes: index == 0 ? [1] : [2],
+    testClock(
+      'max-stale serves stale cached entries with Warning 110',
+      () async {
+        final fetcher = FakeFetcher(
+          (url, options, index) async => fakeResponse(
+            url,
+            headers: {
+              'Cache-Control': ['max-age=60'],
+              'Date': [_httpDate(now - 70 * _second)],
+            },
+            bytes: [1],
+          ),
         );
-      });
-      final manager = await open(fetcher);
-      addTearDown(() => _closeQuietly(manager));
-      final first = await manager.fetch(_url);
-      expect(await _readBytes(first.body), [1]);
-      await first.close();
-      final second = await manager.fetch(
-        _url,
-        options: const Options(cachePolicy: CachePolicy.networkOnly()),
-      );
-      expect(second.fromCache, isFalse);
-      expect(await _readBytes(second.body), [2]);
-      await second.close();
-      expect(fetcher.callCount, 2);
-      expect(manager.writeCount, 2);
-      final third = await manager.fetch(_url);
-      expect(third.fromCache, isTrue);
-      expect(await _readBytes(third.body), [2]);
-      await third.close();
-      expect(fetcher.callCount, 2);
-    });
+        final manager = await open(fetcher);
+        addTearDown(() => _closeQuietly(manager));
+        await manager.cache(_url);
+        final response = await manager.fetch(
+          _url,
+          options: const Options(
+            headers: {
+              'Cache-Control': ['max-stale=20'],
+            },
+          ),
+        );
+        expect(response.fromCache, isTrue);
+        expect(response.headers['Warning'], [
+          '110 HttpURLConnection "Response is stale"',
+        ]);
+        expect(await _readBytes(response.body), [1]);
+        await response.close();
+        expect(fetcher.callCount, 1);
+        expect(manager.hitCount, 1);
+      },
+    );
 
-    test('CacheMode.refresh forces conditional validation', () async {
+    testClock(
+      'CacheMode.networkOnly bypasses cache and stores response',
+      () async {
+        final fetcher = FakeFetcher((url, options, index) async {
+          return fakeResponse(
+            url,
+            headers: {
+              'Cache-Control': ['max-age=3600'],
+              'Date': [_httpDate(now)],
+            },
+            bytes: index == 0 ? [1] : [2],
+          );
+        });
+        final manager = await open(fetcher);
+        addTearDown(() => _closeQuietly(manager));
+        final first = await manager.fetch(_url);
+        expect(await _readBytes(first.body), [1]);
+        await first.close();
+        final second = await manager.fetch(
+          _url,
+          options: const Options(cachePolicy: CachePolicy.networkOnly()),
+        );
+        expect(second.fromCache, isFalse);
+        expect(await _readBytes(second.body), [2]);
+        await second.close();
+        expect(fetcher.callCount, 2);
+        expect(manager.writeCount, 2);
+        final third = await manager.fetch(_url);
+        expect(third.fromCache, isTrue);
+        expect(await _readBytes(third.body), [2]);
+        await third.close();
+        expect(fetcher.callCount, 2);
+      },
+    );
+
+    testClock('CacheMode.refresh forces conditional validation', () async {
       final requests = <Options>[];
       final fetcher = FakeFetcher((url, options, index) async {
         requests.add(options);
@@ -894,7 +910,7 @@ void main() {
       expect(fetcher.callCount, 2);
     });
 
-    test(
+    testClock(
       '304 merge keeps cached non-1xx Warning unless network has one',
       () async {
         final counts = <String, int>{};
@@ -953,7 +969,7 @@ void main() {
       },
     );
 
-    test(
+    testClock(
       'CacheMode.cacheOnly serves stale entries and throws on miss',
       () async {
         final fetcher = FakeFetcher(
@@ -993,7 +1009,7 @@ void main() {
   });
 
   group('explicit expiration policies through the manager', () {
-    test(
+    testClock(
       'ttl overrides response headers and expires deterministically',
       () async {
         final fetcher = FakeFetcher((url, options, index) async {
@@ -1047,7 +1063,7 @@ void main() {
       },
     );
 
-    test('ttl zero stores an immediately stale entry', () async {
+    testClock('ttl zero stores an immediately stale entry', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         return fakeResponse(
           url,
@@ -1071,52 +1087,55 @@ void main() {
       expect(manager.hitCount, 0);
     });
 
-    test('expiresAt overrides headers and past expiresAt is stale', () async {
-      final fetcher = FakeFetcher((url, options, index) async {
-        return fakeResponse(
-          url,
-          headers: {
-            'Cache-Control': ['max-age=3600'],
-            'Date': [_httpDate(now)],
-          },
-          bytes: index == 0 ? [1] : [2],
-        );
-      });
-      final manager = await open(fetcher);
-      addTearDown(() => _closeQuietly(manager));
-      final expiry = clock().add(const Duration(seconds: 30));
-      final options = Options(cachePolicy: CachePolicy.expiresAt(expiry));
-      final first = await manager.fetch(_url, options: options);
-      expect(first.expiresAt, expiry.toUtc());
-      await _readBytes(first.body);
-      await first.close();
-      now += 29 * _second;
-      final hit = await manager.fetch(_url);
-      expect(hit.fromCache, isTrue);
-      expect(await _readBytes(hit.body), [1]);
-      await hit.close();
-      expect(fetcher.callCount, 1);
-      now += 2 * _second;
-      final stale = await manager.fetch(_url);
-      expect(stale.fromCache, isFalse);
-      expect(await _readBytes(stale.body), [2]);
-      await stale.close();
-      expect(fetcher.callCount, 2);
+    testClock(
+      'expiresAt overrides headers and past expiresAt is stale',
+      () async {
+        final fetcher = FakeFetcher((url, options, index) async {
+          return fakeResponse(
+            url,
+            headers: {
+              'Cache-Control': ['max-age=3600'],
+              'Date': [_httpDate(now)],
+            },
+            bytes: index == 0 ? [1] : [2],
+          );
+        });
+        final manager = await open(fetcher);
+        addTearDown(() => _closeQuietly(manager));
+        final expiry = clock().add(const Duration(seconds: 30));
+        final options = Options(cachePolicy: CachePolicy.expiresAt(expiry));
+        final first = await manager.fetch(_url, options: options);
+        expect(first.expiresAt, expiry.toUtc());
+        await _readBytes(first.body);
+        await first.close();
+        now += 29 * _second;
+        final hit = await manager.fetch(_url);
+        expect(hit.fromCache, isTrue);
+        expect(await _readBytes(hit.body), [1]);
+        await hit.close();
+        expect(fetcher.callCount, 1);
+        now += 2 * _second;
+        final stale = await manager.fetch(_url);
+        expect(stale.fromCache, isFalse);
+        expect(await _readBytes(stale.body), [2]);
+        await stale.close();
+        expect(fetcher.callCount, 2);
 
-      final pastManager = await open(fetcher, directory: '/past');
-      addTearDown(() => _closeQuietly(pastManager));
-      final past = clock().subtract(const Duration(seconds: 1));
-      final pastOptions = Options(cachePolicy: CachePolicy.expiresAt(past));
-      await pastManager.cache(_url, options: pastOptions);
-      expect(await pastManager.exists(_url), isTrue);
-      final refreshed = await pastManager.fetch(_url);
-      expect(refreshed.fromCache, isFalse);
-      await _readBytes(refreshed.body);
-      await refreshed.close();
-      expect(pastManager.hitCount, 0);
-    });
+        final pastManager = await open(fetcher, directory: '/past');
+        addTearDown(() => _closeQuietly(pastManager));
+        final past = clock().subtract(const Duration(seconds: 1));
+        final pastOptions = Options(cachePolicy: CachePolicy.expiresAt(past));
+        await pastManager.cache(_url, options: pastOptions);
+        expect(await pastManager.exists(_url), isTrue);
+        final refreshed = await pastManager.fetch(_url);
+        expect(refreshed.fromCache, isFalse);
+        await _readBytes(refreshed.body);
+        await refreshed.close();
+        expect(pastManager.hitCount, 0);
+      },
+    );
 
-    test(
+    testClock(
       'neverExpires survives large clock advances and can be refreshed',
       () async {
         final fetcher = FakeFetcher((url, options, index) async {
@@ -1163,7 +1182,7 @@ void main() {
   });
 
   group('single-flight and concurrency', () {
-    test('coalesces concurrent cacheable get downloads', () async {
+    testClock('coalesces concurrent cacheable get downloads', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         final bytes = 'shared'.codeUnits;
         final controller = StreamController<List<int>>();
@@ -1215,7 +1234,7 @@ void main() {
       expect(manager.hitCount, 1);
     });
 
-    test('coalesces concurrent cache hits', () async {
+    testClock('coalesces concurrent cache hits', () async {
       final fetcher = FakeFetcher.simple(
         body: 'cached',
         headers: {
@@ -1238,7 +1257,7 @@ void main() {
       expect(manager.hitCount, 3);
     });
 
-    test('does not coalesce non-cacheable responses', () async {
+    testClock('does not coalesce non-cacheable responses', () async {
       var calls = 0;
       final fetcher = FakeFetcher((url, options, index) async {
         final n = ++calls;
@@ -1264,7 +1283,7 @@ void main() {
       expect(manager.writeCount, 0);
     });
 
-    test('different request headers are not coalesced', () async {
+    testClock('different request headers are not coalesced', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         final header = options.headers['X-Variant']?.first ?? 'none';
         return fakeResponse(
@@ -1302,7 +1321,7 @@ void main() {
       expect(results, unorderedEquals(['a', 'b']));
     });
 
-    test('enforces maxConcurrent on network fetches', () async {
+    testClock('enforces maxConcurrent on network fetches', () async {
       var active = 0;
       var maxActive = 0;
       final fetcher = FakeFetcher((url, options, index) async {
@@ -1332,7 +1351,7 @@ void main() {
       expect(maxActive, 2);
     });
 
-    test(
+    testClock(
       'shares errors across single-flight waiters and allows retry',
       () async {
         var calls = 0;
@@ -1365,7 +1384,7 @@ void main() {
       },
     );
 
-    test('non-GET get is not coalesced', () async {
+    testClock('non-GET get is not coalesced', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         await Future<void>.delayed(const Duration(milliseconds: 10));
         return fakeResponse(url, method: options.method, bytes: [1]);
@@ -1390,7 +1409,7 @@ void main() {
   });
 
   group('body lifecycle and abort', () {
-    test('cancelling a body stream aborts the cache write', () async {
+    testClock('cancelling a body stream aborts the cache write', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         if (index == 0) {
           return fakeResponse(
@@ -1442,7 +1461,7 @@ void main() {
       expect(manager.writeCount, 1);
     });
 
-    test(
+    testClock(
       'closing a response without listening aborts the cache write',
       () async {
         final fetcher = FakeFetcher(
@@ -1469,7 +1488,7 @@ void main() {
       },
     );
 
-    test('stream error mid-body aborts and propagates', () async {
+    testClock('stream error mid-body aborts and propagates', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         if (index == 0) {
           return fakeResponse(
@@ -1512,7 +1531,7 @@ void main() {
       expect(manager.writeCount, 1);
     });
 
-    test('corrupt metadata is discarded and refetched', () async {
+    testClock('corrupt metadata is discarded and refetched', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         return fakeResponse(
           url,
@@ -1544,79 +1563,85 @@ void main() {
       await hit.close();
     });
 
-    test('fetch propagates network errors and keeps cache usable', () async {
-      var fail = true;
-      final fetcher = FakeFetcher((url, options, index) async {
-        if (fail) throw const FetchException('offline', url: _url);
-        return fakeResponse(
-          url,
-          headers: {
-            'Cache-Control': ['max-age=3600'],
-            'Date': [_httpDate(now)],
-          },
-          bytes: [1],
-        );
-      });
-      final manager = await open(fetcher);
-      addTearDown(() => _closeQuietly(manager));
-      await expectLater(manager.fetch(_url), throwsA(isA<FetchException>()));
-      expect(manager.networkCount, 1);
-      expect(manager.requestCount, 1);
-      fail = false;
-      final response = await manager.fetch(_url);
-      expect(await _readBytes(response.body), [1]);
-      await response.close();
-      expect(await manager.exists(_url), isTrue);
-    });
+    testClock(
+      'fetch propagates network errors and keeps cache usable',
+      () async {
+        var fail = true;
+        final fetcher = FakeFetcher((url, options, index) async {
+          if (fail) throw const FetchException('offline', url: _url);
+          return fakeResponse(
+            url,
+            headers: {
+              'Cache-Control': ['max-age=3600'],
+              'Date': [_httpDate(now)],
+            },
+            bytes: [1],
+          );
+        });
+        final manager = await open(fetcher);
+        addTearDown(() => _closeQuietly(manager));
+        await expectLater(manager.fetch(_url), throwsA(isA<FetchException>()));
+        expect(manager.networkCount, 1);
+        expect(manager.requestCount, 1);
+        fail = false;
+        final response = await manager.fetch(_url);
+        expect(await _readBytes(response.body), [1]);
+        await response.close();
+        expect(await manager.exists(_url), isTrue);
+      },
+    );
   });
 
   group('management API and eviction', () {
-    test('exists, remove, clear, evictAll, flush, urls and delete', () async {
-      final fetcher = FakeFetcher((url, options, index) async {
-        final suffix = url.substring(url.lastIndexOf('/') + 1);
-        return fakeResponse(
-          url,
-          headers: {
-            'Cache-Control': ['max-age=3600'],
-            'Date': [_httpDate(now)],
-          },
-          bytes: suffix.codeUnits,
-        );
-      });
-      final manager = await open(fetcher);
-      addTearDown(() => _closeQuietly(manager));
-      await manager.cache('https://example.com/a');
-      await manager.cache('https://example.com/b');
-      expect(await manager.exists('https://example.com/a'), isTrue);
-      expect(await manager.exists('https://example.com/missing'), isFalse);
-      expect(manager.entryCount, 2);
-      expect(manager.size, greaterThan(0));
-      expect((await manager.urls())..sort(), [
-        'https://example.com/a',
-        'https://example.com/b',
-      ]);
-      expect(await manager.remove('https://example.com/a'), isTrue);
-      expect(await manager.remove('https://example.com/a'), isFalse);
-      expect(await manager.exists('https://example.com/a'), isFalse);
-      expect(manager.entryCount, 1);
-      await manager.flush();
-      await manager.evictAll();
-      expect(manager.entryCount, 0);
-      expect(await manager.urls(), isEmpty);
+    testClock(
+      'exists, remove, clear, evictAll, flush, urls and delete',
+      () async {
+        final fetcher = FakeFetcher((url, options, index) async {
+          final suffix = url.substring(url.lastIndexOf('/') + 1);
+          return fakeResponse(
+            url,
+            headers: {
+              'Cache-Control': ['max-age=3600'],
+              'Date': [_httpDate(now)],
+            },
+            bytes: suffix.codeUnits,
+          );
+        });
+        final manager = await open(fetcher);
+        addTearDown(() => _closeQuietly(manager));
+        await manager.cache('https://example.com/a');
+        await manager.cache('https://example.com/b');
+        expect(await manager.exists('https://example.com/a'), isTrue);
+        expect(await manager.exists('https://example.com/missing'), isFalse);
+        expect(manager.entryCount, 2);
+        expect(manager.size, greaterThan(0));
+        expect((await manager.urls())..sort(), [
+          'https://example.com/a',
+          'https://example.com/b',
+        ]);
+        expect(await manager.remove('https://example.com/a'), isTrue);
+        expect(await manager.remove('https://example.com/a'), isFalse);
+        expect(await manager.exists('https://example.com/a'), isFalse);
+        expect(manager.entryCount, 1);
+        await manager.flush();
+        await manager.evictAll();
+        expect(manager.entryCount, 0);
+        expect(await manager.urls(), isEmpty);
 
-      await manager.cache('https://example.com/c');
-      await manager.clear();
-      expect(manager.entryCount, 0);
+        await manager.cache('https://example.com/c');
+        await manager.clear();
+        expect(manager.entryCount, 0);
 
-      await manager.cache('https://example.com/d');
-      await writeFileString(fs, '/cache/unknown.txt', 'keep');
-      await manager.delete();
-      expect(manager.isClosed, isTrue);
-      expect(await fileExists(fs, '/cache'), isFalse);
-      expect(await fileExists(fs, '/cache/unknown.txt'), isFalse);
-    });
+        await manager.cache('https://example.com/d');
+        await writeFileString(fs, '/cache/unknown.txt', 'keep');
+        await manager.delete();
+        expect(manager.isClosed, isTrue);
+        expect(await fileExists(fs, '/cache'), isFalse);
+        expect(await fileExists(fs, '/cache/unknown.txt'), isFalse);
+      },
+    );
 
-    test('exists ignores expiry and urls skips corrupt entries', () async {
+    testClock('exists ignores expiry and urls skips corrupt entries', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         return fakeResponse(
           url,
@@ -1645,7 +1670,7 @@ void main() {
       expect(await manager.urls(), ['https://example.com/good']);
     });
 
-    test('evicts least recently used entries with maxEntries', () async {
+    testClock('evicts least recently used entries with maxEntries', () async {
       final fetcher = FakeFetcher((url, options, index) async {
         return fakeResponse(
           url,
@@ -1676,7 +1701,7 @@ void main() {
       expect(await manager.exists('https://example.com/d'), isTrue);
     });
 
-    test('evicts entries larger than maxSize after commit', () async {
+    testClock('evicts entries larger than maxSize after commit', () async {
       final fetcher = FakeFetcher(
         (url, options, index) async => fakeResponse(
           url,
@@ -1703,7 +1728,7 @@ void main() {
   });
 
   group('edit contention', () {
-    test('concurrent fetch passes through when edit is locked', () async {
+    testClock('concurrent fetch passes through when edit is locked', () async {
       var calls = 0;
       final fetcher = FakeFetcher((url, options, index) async {
         final n = ++calls;

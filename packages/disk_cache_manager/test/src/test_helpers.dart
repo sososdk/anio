@@ -21,7 +21,6 @@ Future<DiskCacheManager> openManager(
   int maxSize = 1 << 20,
   int? maxEntries,
   int maxConcurrent = 10,
-  DateTime Function()? clock,
 }) => DiskCacheManager.open(
   fs,
   directory: directory,
@@ -29,7 +28,6 @@ Future<DiskCacheManager> openManager(
   maxEntries: maxEntries,
   maxConcurrent: maxConcurrent,
   fetcher: fetcher,
-  clock: clock,
 );
 
 /// Reads all bytes of the file at [path].

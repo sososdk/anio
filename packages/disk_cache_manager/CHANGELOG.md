@@ -17,6 +17,8 @@
   limiting.
 - Added VM-only `HttpFetcher` backed by `dart:io` `HttpClient`; the core library
   stays platform-independent.
+- Uses `package:clock` for cache time calculations (`clock.now()`); tests can
+  inject a virtual clock with `withClock` instead of passing a clock parameter.
 - Stores one entry per URL (a `Vary` mismatch misses and is replaced by the
   newer cacheable response). A `304 Not Modified` update rewrites the entry and
   buffers the cached body in memory while updating metadata. Follows OkHttp's

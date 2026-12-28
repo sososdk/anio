@@ -1,5 +1,6 @@
 import 'package:anfs/anfs.dart';
 import 'package:anio/anio.dart' hide Options;
+import 'package:clock/clock.dart';
 import 'package:fs_shim/fs_memory.dart' as fs_memory;
 import 'package:fs_shim/fs_shim.dart' as fs_shim;
 import 'package:test/test.dart';
@@ -97,6 +98,10 @@ void main() {
     now = DateTime.utc(2026, 1, 15, 12).millisecondsSinceEpoch;
   });
 
+  void testClock(String description, Future<void> Function() body) {
+    test(description, () => withClock(Clock(clock), body));
+  }
+
   FakeFetcher fetcherWithBody(List<int> bytes) {
     return FakeFetcher((url, options, index) async {
       return fakeResponse(
@@ -110,9 +115,9 @@ void main() {
     });
   }
 
-  test('metadata write failure falls back to a plain response', () async {
+  testClock('metadata write failure falls back to a plain response', () async {
     final fetcher = fetcherWithBody([1, 2]);
-    final manager = await openManager(fault, fetcher: fetcher, clock: clock);
+    final manager = await openManager(fault, fetcher: fetcher);
     addTearDown(() async {
       if (!manager.isClosed) await manager.close();
     });
@@ -135,11 +140,11 @@ void main() {
     expect(await manager.exists(_url), isTrue);
   });
 
-  test(
+  testClock(
     'body sink write failure still delivers bytes and aborts the write',
     () async {
       final fetcher = fetcherWithBody([1, 2, 3]);
-      final manager = await openManager(fault, fetcher: fetcher, clock: clock);
+      final manager = await openManager(fault, fetcher: fetcher);
       addTearDown(() async {
         if (!manager.isClosed) await manager.close();
       });
@@ -156,9 +161,9 @@ void main() {
     },
   );
 
-  test('cache read failure falls back to the network', () async {
+  testClock('cache read failure falls back to the network', () async {
     final fetcher = fetcherWithBody([1, 2]);
-    final manager = await openManager(fault, fetcher: fetcher, clock: clock);
+    final manager = await openManager(fault, fetcher: fetcher);
     addTearDown(() async {
       if (!manager.isClosed) await manager.close();
     });

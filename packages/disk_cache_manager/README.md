@@ -224,6 +224,15 @@ Rules:
 `CacheControl.forceCache`, and `CacheStrategy.evaluate` / `isCacheable` /
 `varyMatches` / `expiresAtFor` are public for reuse and deterministic tests.
 
+### Time and testing
+
+Cache time calculations (`max-age`, `Expires`, `Age`, `ttl`, `expiresAt`,
+`neverExpires`, conditional revalidation, and `Warning` heuristics) use
+`package:clock`'s `clock.now()`. In production this is system time; tests can
+inject a virtual clock with `withClock(Clock(() => ...), () async { ... })`
+without adding parameters to the public API. `CacheStrategy.evaluate` also
+accepts an explicit `nowMillis` for pure unit tests.
+
 ## Fetching, single-flight, and progress
 
 - `fetch(url, {options, downloadProgress})` returns a `CacheResponse` following

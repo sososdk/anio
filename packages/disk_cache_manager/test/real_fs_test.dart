@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:anfs/anfs.dart';
+import 'package:clock/clock.dart';
 import 'package:disk_cache_manager/disk_cache_manager.dart';
 import 'package:test/test.dart';
 
@@ -63,15 +64,18 @@ void main() {
     }
   });
 
+  void testClock(String description, Future<void> Function() body) {
+    test(description, () => withClock(Clock(clock), body));
+  }
+
   Future<DiskCacheManager> open(FakeFetcher fetcher) => DiskCacheManager.open(
     FileSystem.system(),
     directory: cachePath,
     maxSize: 4 << 20,
     fetcher: fetcher,
-    clock: clock,
   );
 
-  test('persists cached entries across manager reopens', () async {
+  testClock('persists cached entries across manager reopens', () async {
     final fetcher = FakeFetcher.simple(
       body: 'persisted',
       headers: {
@@ -98,60 +102,63 @@ void main() {
     await second.close();
   });
 
-  test('persists conditional 304 metadata updates across reopens', () async {
-    final firstFetcher = FakeFetcher(
-      (url, options, index) async => fakeResponse(
-        url,
-        headers: {
-          'Cache-Control': ['max-age=0'],
-          'Date': [_httpDate(now)],
-          'ETag': ['"v1"'],
-        },
-        bytes: 'v1'.codeUnits,
-      ),
-    );
-    final first = await open(firstFetcher);
-    await first.cache(_url);
-    await first.close();
-
-    now += 10 * _second;
-    final requests = <Options>[];
-    final secondFetcher = FakeFetcher((url, options, index) async {
-      requests.add(options);
-      return fakeResponse(
-        url,
-        code: 304,
-        headers: {
-          'Cache-Control': ['max-age=3600'],
-          'Date': [_httpDate(now)],
-          'ETag': ['"v1"'],
-        },
+  testClock(
+    'persists conditional 304 metadata updates across reopens',
+    () async {
+      final firstFetcher = FakeFetcher(
+        (url, options, index) async => fakeResponse(
+          url,
+          headers: {
+            'Cache-Control': ['max-age=0'],
+            'Date': [_httpDate(now)],
+            'ETag': ['"v1"'],
+          },
+          bytes: 'v1'.codeUnits,
+        ),
       );
-    });
-    final second = await open(secondFetcher);
-    final text = await second.get<String>(
-      _url,
-      transformer: const TextTransformer(),
-    );
-    expect(text, 'v1');
-    expect(requests.single.headers['If-None-Match'], ['"v1"']);
-    expect(second.writeCount, 1);
-    await second.close();
+      final first = await open(firstFetcher);
+      await first.cache(_url);
+      await first.close();
 
-    final thirdFetcher = FakeFetcher((url, options, index) async {
-      throw StateError('should hit updated cache metadata');
-    });
-    final third = await open(thirdFetcher);
-    expect(
-      await third.get<String>(_url, transformer: const TextTransformer()),
-      'v1',
-    );
-    expect(thirdFetcher.callCount, 0);
-    expect(third.hitCount, 1);
-    await third.close();
-  });
+      now += 10 * _second;
+      final requests = <Options>[];
+      final secondFetcher = FakeFetcher((url, options, index) async {
+        requests.add(options);
+        return fakeResponse(
+          url,
+          code: 304,
+          headers: {
+            'Cache-Control': ['max-age=3600'],
+            'Date': [_httpDate(now)],
+            'ETag': ['"v1"'],
+          },
+        );
+      });
+      final second = await open(secondFetcher);
+      final text = await second.get<String>(
+        _url,
+        transformer: const TextTransformer(),
+      );
+      expect(text, 'v1');
+      expect(requests.single.headers['If-None-Match'], ['"v1"']);
+      expect(second.writeCount, 1);
+      await second.close();
 
-  test('streams large bodies to disk and reads them back', () async {
+      final thirdFetcher = FakeFetcher((url, options, index) async {
+        throw StateError('should hit updated cache metadata');
+      });
+      final third = await open(thirdFetcher);
+      expect(
+        await third.get<String>(_url, transformer: const TextTransformer()),
+        'v1',
+      );
+      expect(thirdFetcher.callCount, 0);
+      expect(third.hitCount, 1);
+      await third.close();
+    },
+  );
+
+  testClock('streams large bodies to disk and reads them back', () async {
     final bytes = Uint8List(300000);
     for (var i = 0; i < bytes.length; i++) {
       bytes[i] = i & 0xff;
@@ -187,25 +194,28 @@ void main() {
     await manager.close();
   });
 
-  test('delete removes the cache directory including unknown files', () async {
-    final fetcher = FakeFetcher.simple(
-      body: 'x',
-      headers: {
-        'Cache-Control': ['max-age=3600'],
-        'Date': [_httpDate(now)],
-      },
-    );
-    final manager = await open(fetcher);
-    await manager.cache(_url);
-    File(
-      '$cachePath${Platform.pathSeparator}notes.txt',
-    ).writeAsStringSync('keep');
-    await manager.delete();
-    expect(manager.isClosed, isTrue);
-    expect(Directory(cachePath).existsSync(), isFalse);
-  });
+  testClock(
+    'delete removes the cache directory including unknown files',
+    () async {
+      final fetcher = FakeFetcher.simple(
+        body: 'x',
+        headers: {
+          'Cache-Control': ['max-age=3600'],
+          'Date': [_httpDate(now)],
+        },
+      );
+      final manager = await open(fetcher);
+      await manager.cache(_url);
+      File(
+        '$cachePath${Platform.pathSeparator}notes.txt',
+      ).writeAsStringSync('keep');
+      await manager.delete();
+      expect(manager.isClosed, isTrue);
+      expect(Directory(cachePath).existsSync(), isFalse);
+    },
+  );
 
-  test('urls returns persisted URLs', () async {
+  testClock('urls returns persisted URLs', () async {
     final fetcher = FakeFetcher((url, options, index) async {
       return fakeResponse(
         url,

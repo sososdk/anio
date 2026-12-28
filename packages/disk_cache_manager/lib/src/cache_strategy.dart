@@ -54,7 +54,8 @@ final class CacheStrategy {
   /// Evaluates caching rules for [method] and [requestHeaders].
   ///
   /// [cachedMetadata] is the stored candidate, if any. [nowMillis] defaults to
-  /// the current wall clock and can be injected for deterministic tests.
+  /// `package:clock`'s `clock.now()` and can be injected for deterministic
+  /// tests.
   static CacheStrategy evaluate({
     required String method,
     required Map<String, List<String>> requestHeaders,
@@ -63,7 +64,7 @@ final class CacheStrategy {
     int? nowMillis,
   }) {
     policy.validate();
-    final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
+    final now = nowMillis ?? clock.now().millisecondsSinceEpoch;
     final requestCacheControl = CacheControl.parse(requestHeaders);
     final hasRequestConditions =
         _headerValue(requestHeaders, 'If-None-Match') != null ||

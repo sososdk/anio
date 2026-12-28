@@ -12,7 +12,6 @@ final class DiskCacheManager implements AsyncCloseable {
     this._directory,
     this._cache,
     this._fetcher,
-    this._clock,
     this._limiter,
   );
 
@@ -23,7 +22,10 @@ final class DiskCacheManager implements AsyncCloseable {
   /// [maxConcurrent] limits concurrent [Fetcher.fetch] calls (default `10`).
   /// [fetcher] defaults to the VM-only `HttpFetcher`; on Web platforms a custom
   /// [Fetcher] must be supplied. The manager owns [fetcher] and closes it in
-  /// [close]. [clock] defaults to `DateTime.now` and can be injected for tests.
+  /// [close].
+  ///
+  /// Cache time logic uses `package:clock`'s `clock.now()`, which defaults to
+  /// system time; tests can inject a virtual clock with `withClock`.
   ///
   /// Throws [RangeError] for invalid numeric arguments, [ArgumentError] for an
   /// invalid directory or options, [StateError] when the directory is already
@@ -36,7 +38,6 @@ final class DiskCacheManager implements AsyncCloseable {
     int? maxEntries,
     int maxConcurrent = 10,
     Fetcher? fetcher,
-    DateTime Function()? clock,
   }) async {
     if (maxConcurrent < 1) {
       throw RangeError.range(maxConcurrent, 1, null, 'maxConcurrent');
@@ -60,7 +61,6 @@ final class DiskCacheManager implements AsyncCloseable {
       cache.directory,
       cache,
       effectiveFetcher,
-      clock ?? DateTime.now,
       _Semaphore(maxConcurrent),
     );
   }
@@ -69,7 +69,6 @@ final class DiskCacheManager implements AsyncCloseable {
   final Path _directory;
   final DiskCache _cache;
   final Fetcher _fetcher;
-  final DateTime Function() _clock;
   final _Semaphore _limiter;
   final _SingleFlight _singleFlight = _SingleFlight();
 
@@ -350,7 +349,7 @@ final class DiskCacheManager implements AsyncCloseable {
     if (_closed) throw StateError('DiskCacheManager is closed');
   }
 
-  int _nowMillis() => _clock().millisecondsSinceEpoch;
+  int _nowMillis() => clock.now().millisecondsSinceEpoch;
 
   String _cacheKey(String url) =>
       crypto.sha256.convert(utf8.encode(url)).toString();

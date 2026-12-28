@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import 'package:anfs/anfs.dart';
 import 'package:anio/anio.dart' hide Options;
+import 'package:clock/clock.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:disk_cache/disk_cache.dart';
 
