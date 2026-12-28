@@ -11,6 +11,7 @@ Pure Dart packages workspace managed with [Dart pub workspaces](https://dart.dev
 | [`anzip`](packages/anzip) | 3.9.0 | Pure Dart ZIP archive reader and writer with streaming Store/Deflate, ZipCrypto/AES encryption and decryption, sequential (including multi-part) and multi-disk reads, multi-volume writes, ZIP64, safe path validation, anio integration, and VM adapters |
 | [`disk_cache`](packages/disk_cache) | 2.0.0 | OkHttp-style asynchronous disk LRU cache for anfs/anio with multi-value entries, snapshots, editors, and a crash-safe journal |
 | [`disk_cache_manager`](packages/disk_cache_manager) | 2.0.0 | OkHttp-style HTTP cache manager for anio/disk_cache with Cache-Control strategy, Fetcher integration, TTL and never-expiring entries |
+| [`anepub`](packages/anepub) | 2.0.0 | Pure Dart cross-platform EPUB 2/3 reader and writer with VersOne.Epub-style schema parsing, navigation, content collections, lazy/eager reading, and EPUB generation |
 | [`anio_example`](packages/anio_example) | 0.1.0 | Example package used to verify the workspace setup |
 
 ## Requirements
