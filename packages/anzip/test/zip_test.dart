@@ -124,16 +124,16 @@ void main() {
           ZipEntryData.bytes('café/文件.txt', utf8.encode('unicode name')),
         ]);
 
-        final reader = ZipReader.decodeBytes(bytes);
+        final reader = await ZipReader.openBytes(bytes);
         expect(reader.isZip64, isFalse);
         expect(reader.comment, 'archive comment');
-        expect(reader.entries.map((e) => e.name), [
+        expect((await reader.readEntries()).map((e) => e.name), [
           'docs/hello.txt',
           'data.bin',
           'empty/',
           'café/文件.txt',
         ]);
-        final hello = reader.entry('docs/hello.txt')!;
+        final hello = (await reader.findEntry('docs/hello.txt'))!;
         expect(hello.isDirectory, isFalse);
         expect(hello.isEncrypted, isFalse);
         expect(hello.compression, ZipCompression.deflate);
@@ -142,30 +142,30 @@ void main() {
         expect(hello.comment, 'entry comment');
         expect(await reader.readBytes(hello), text);
 
-        final data = reader.entry('data.bin')!;
+        final data = (await reader.findEntry('data.bin'))!;
         expect(data.compression, ZipCompression.store);
         expect(data.compressedSize, binary.length);
         expect(data.uncompressedSize, binary.length);
         expect(await reader.readBytes(data), binary);
 
-        final dir = reader.entry('empty/')!;
+        final dir = (await reader.findEntry('empty/'))!;
         expect(dir.isDirectory, isTrue);
         expect(dir.compression, ZipCompression.store);
         await expectLater(reader.openRead(dir), throwsA(isA<ZipException>()));
 
-        final unicode = reader.entry('café/文件.txt')!;
+        final unicode = (await reader.findEntry('café/文件.txt'))!;
         expect(await reader.readBytes(unicode), utf8.encode('unicode name'));
-        expect(reader.entry('missing'), isNull);
+        expect((await reader.findEntry('missing')), isNull);
         await reader.close();
         await reader.close();
         expect(reader.isClosed, isTrue);
       },
     );
 
-    test('encodes and decodes an empty archive', () {
+    test('encodes and decodes an empty archive', () async {
       final bytes = ZipEncoder(comment: 'empty').encodeBytes([]);
-      final reader = ZipReader.decodeBytes(bytes);
-      expect(reader.entries, isEmpty);
+      final reader = await ZipReader.openBytes(bytes);
+      expect((await reader.readEntries()), isEmpty);
       expect(reader.comment, 'empty');
     });
 
@@ -227,10 +227,10 @@ void main() {
       u16(comment.length);
       out.add(comment);
 
-      final reader = ZipReader.decodeBytes(out.takeBytes());
-      expect(reader.entries.single.name, 'café');
+      final reader = await ZipReader.openBytes(out.takeBytes());
+      expect((await reader.readEntries()).single.name, 'café');
       expect(reader.comment, 'é!');
-      expect(await reader.readBytes(reader.entries.single), data);
+      expect(await reader.readBytes((await reader.readEntries()).single), data);
     });
 
     test('reads through ZipRandomAccess and closes input', () async {
@@ -240,7 +240,7 @@ void main() {
       final input = ZipRandomAccess.fromBytes(bytes);
       final reader = await ZipReader.open(input);
       expect(
-        await reader.readBytes(reader.entry('a.txt')!),
+        await reader.readBytes((await reader.findEntry('a.txt'))!),
         utf8.encode('abc'),
       );
       await reader.close();
@@ -281,20 +281,20 @@ void main() {
       expect(writer.isClosed, isTrue);
       await writer.close();
 
-      final reader = ZipReader.decodeBytes(sink.takeBytes());
+      final reader = await ZipReader.openBytes(sink.takeBytes());
       expect(reader.comment, 'streamed');
-      final known = reader.entry('known.txt')!;
+      final known = (await reader.findEntry('known.txt'))!;
       expect(known.flags & 0x0008, 0);
       expect(await reader.readBytes(known), utf8.encode('known bytes'));
-      final streamed = reader.entry('streamed.bin')!;
+      final streamed = (await reader.findEntry('streamed.bin'))!;
       expect(streamed.flags & 0x0008, 0x0008);
       expect(streamed.uncompressedSize, sourceBytes.length);
       expect(await reader.readBytes(streamed), sourceBytes);
-      final stored = reader.entry('stored.txt')!;
+      final stored = (await reader.findEntry('stored.txt'))!;
       expect(stored.flags & 0x0008, 0x0008);
       expect(stored.compression, ZipCompression.store);
       expect(await reader.readBytes(stored), utf8.encode('stored stream'));
-      expect(reader.entry('dir/')!.isDirectory, isTrue);
+      expect((await reader.findEntry('dir/'))!.isDirectory, isTrue);
     });
 
     test('supports closeSink false and empty writer', () async {
@@ -303,8 +303,8 @@ void main() {
       await writer.close();
       expect(sink.flushed, isTrue);
       expect(sink.closed, isFalse);
-      final reader = ZipReader.decodeBytes(sink.takeBytes());
-      expect(reader.entries, isEmpty);
+      final reader = await ZipReader.openBytes(sink.takeBytes());
+      expect((await reader.readEntries()), isEmpty);
     });
 
     test('rejects duplicate names and invalid arguments', () async {
@@ -381,11 +381,11 @@ void main() {
         ZipEntryData.bytes('small.txt', utf8.encode('small zip64 entry')),
         ZipEntryData.directory('dir'),
       ]);
-      final reader = ZipReader.decodeBytes(bytes);
+      final reader = await ZipReader.openBytes(bytes);
       expect(reader.isZip64, isTrue);
-      expect(reader.entries.every((e) => e.isZip64), isTrue);
+      expect((await reader.readEntries()).every((e) => e.isZip64), isTrue);
       expect(
-        await reader.readBytes(reader.entry('small.txt')!),
+        await reader.readBytes((await reader.findEntry('small.txt'))!),
         utf8.encode('small zip64 entry'),
       );
     });
@@ -402,13 +402,13 @@ void main() {
       );
       await writer.addDirectory('dir');
       await writer.close();
-      final reader = ZipReader.decodeBytes(sink.takeBytes());
+      final reader = await ZipReader.openBytes(sink.takeBytes());
       expect(reader.isZip64, isTrue);
-      final entry = reader.entry('stream.bin')!;
+      final entry = (await reader.findEntry('stream.bin'))!;
       expect(entry.isZip64, isTrue);
       expect(entry.flags & 0x0008, 0x0008);
       expect(await reader.readBytes(entry), data);
-      expect(reader.entry('dir/')!.isDirectory, isTrue);
+      expect((await reader.findEntry('dir/'))!.isDirectory, isTrue);
     });
 
     test('opens forced ZIP64 archives through ZipRandomAccess', () async {
@@ -420,7 +420,7 @@ void main() {
       expect(reader.isZip64, isTrue);
       expect(reader.comment, 'z64');
       expect(
-        await reader.readBytes(reader.entry('a.txt')!),
+        await reader.readBytes((await reader.findEntry('a.txt'))!),
         utf8.encode('async zip64'),
       );
       await reader.close();
@@ -442,9 +442,9 @@ void main() {
       final extraLength = header[28] + header[29] * 0x100;
       final dataOffset = index + 30 + nameLength + extraLength;
       bytes[dataOffset] ^= 0xFF;
-      final reader = ZipReader.decodeBytes(bytes);
+      final reader = await ZipReader.openBytes(bytes);
       await expectLater(
-        reader.readBytes(reader.entry('a.txt')!),
+        reader.readBytes((await reader.findEntry('a.txt'))!),
         throwsA(isA<ZipException>()),
       );
     });
@@ -455,9 +455,9 @@ void main() {
       ]);
       final central = _findSignature(bytes, 0x02014B50);
       _writeUint32(bytes, central + 24, 10); // Claim 10 uncompressed bytes.
-      final reader = ZipReader.decodeBytes(bytes);
+      final reader = await ZipReader.openBytes(bytes);
       await expectLater(
-        reader.readBytes(reader.entry('a.txt')!),
+        reader.readBytes((await reader.findEntry('a.txt'))!),
         throwsA(isA<ZipException>()),
       );
     });
@@ -470,8 +470,8 @@ void main() {
       final central = _findSignature(bytes, 0x02014B50);
       _writeUint16(bytes, local + 6, 1);
       _writeUint16(bytes, central + 8, 1);
-      final encryptedReader = ZipReader.decodeBytes(bytes);
-      final encryptedEntry = encryptedReader.entries.single;
+      final encryptedReader = await ZipReader.openBytes(bytes);
+      final encryptedEntry = (await encryptedReader.readEntries()).single;
       expect(encryptedEntry.isEncrypted, isTrue);
       await expectLater(
         encryptedReader.openRead(encryptedEntry),
@@ -485,8 +485,8 @@ void main() {
       final central2 = _findSignature(unsupported, 0x02014B50);
       _writeUint16(unsupported, local2 + 8, 12);
       _writeUint16(unsupported, central2 + 10, 12);
-      final unsupportedReader = ZipReader.decodeBytes(unsupported);
-      final unsupportedEntry = unsupportedReader.entries.single;
+      final unsupportedReader = await ZipReader.openBytes(unsupported);
+      final unsupportedEntry = (await unsupportedReader.readEntries()).single;
       expect(unsupportedEntry.compression, isNull);
       await expectLater(
         unsupportedReader.openRead(unsupportedEntry),
@@ -500,23 +500,26 @@ void main() {
       ]);
       final eocd = _findSignature(bytes, 0x06054B50);
       _writeUint16(bytes, eocd + 4, 1);
-      expect(() => ZipReader.decodeBytes(bytes), throwsA(isA<ZipException>()));
-    });
-
-    test('rejects invalid and truncated archives', () {
-      expect(
-        () => ZipReader.decodeBytes(Uint8List(10)),
+      await expectLater(
+        ZipReader.openBytes(bytes),
         throwsA(isA<ZipException>()),
       );
-      expect(
-        () => ZipReader.decodeBytes(Uint8List.fromList(List.filled(100, 0))),
+    });
+
+    test('rejects invalid and truncated archives', () async {
+      await expectLater(
+        ZipReader.openBytes(Uint8List(10)),
+        throwsA(isA<ZipException>()),
+      );
+      await expectLater(
+        ZipReader.openBytes(Uint8List.fromList(List.filled(100, 0))),
         throwsA(isA<ZipException>()),
       );
       final valid = ZipEncoder().encodeBytes([
         ZipEntryData.bytes('a.txt', [1, 2, 3]),
       ]);
-      expect(
-        () => ZipReader.decodeBytes(valid.sublist(0, valid.length - 5)),
+      await expectLater(
+        ZipReader.openBytes(valid.sublist(0, valid.length - 5)),
         throwsA(isA<ZipException>()),
       );
     });
@@ -525,10 +528,10 @@ void main() {
       final bytes = ZipEncoder().encodeBytes([
         ZipEntryData.bytes('a.txt', [1]),
       ]);
-      final first = ZipReader.decodeBytes(bytes);
-      final second = ZipReader.decodeBytes(bytes);
+      final first = await ZipReader.openBytes(bytes);
+      final second = await ZipReader.openBytes(bytes);
       await expectLater(
-        second.openRead(first.entries.single),
+        second.openRead((await first.readEntries()).single),
         throwsA(isA<ArgumentError>()),
       );
     });
@@ -537,8 +540,8 @@ void main() {
       final bytes = ZipEncoder().encodeBytes([
         ZipEntryData.bytes('a.txt', List<int>.filled(1000, 1)),
       ]);
-      final reader = ZipReader.decodeBytes(bytes);
-      final source = await reader.openRead(reader.entry('a.txt')!);
+      final reader = await ZipReader.openBytes(bytes);
+      final source = await reader.openRead((await reader.findEntry('a.txt'))!);
       final buffer = Buffer();
       expect(await source.read(buffer, 10), 10);
       await source.close();
@@ -556,8 +559,8 @@ void main() {
           compression: ZipCompression.store,
         ),
       ]);
-      final reader = ZipReader.decodeBytes(bytes);
-      for (final entry in reader.entries) {
+      final reader = await ZipReader.openBytes(bytes);
+      for (final entry in (await reader.readEntries())) {
         expect(entry.uncompressedSize, 0);
         expect(await reader.readBytes(entry), isEmpty);
       }
@@ -569,9 +572,9 @@ void main() {
       ]);
       final central = _findSignature(bytes, 0x02014B50);
       _writeUint32(bytes, central + 24, 10);
-      final reader = ZipReader.decodeBytes(bytes);
+      final reader = await ZipReader.openBytes(bytes);
       await expectLater(
-        reader.readBytes(reader.entry('a.txt')!),
+        reader.readBytes((await reader.findEntry('a.txt'))!),
         throwsA(isA<ZipException>()),
       );
     });
@@ -582,14 +585,14 @@ void main() {
       ]);
       final local = _findSignature(bytes, 0x04034B50);
       bytes[local + 30] = 0x7A; // 'z' instead of 'a'.
-      final reader = ZipReader.decodeBytes(bytes);
+      final reader = await ZipReader.openBytes(bytes);
       await expectLater(
-        reader.openRead(reader.entries.single),
+        reader.openRead((await reader.readEntries()).single),
         throwsA(isA<ZipException>()),
       );
     });
 
-    test('rejects invalid UTF-8 in a UTF-8 flagged name', () {
+    test('rejects invalid UTF-8 in a UTF-8 flagged name', () async {
       final bytes = ZipEncoder().encodeBytes([
         ZipEntryData.bytes('abc.txt', const <int>[]),
       ]);
@@ -599,7 +602,9 @@ void main() {
       _writeUint16(bytes, central + 8, 0x0800);
       bytes[local + 30] = 0xFF;
       bytes[central + 46] = 0xFF;
-      expect(() => ZipReader.decodeBytes(bytes), throwsA(isA<ZipException>()));
+      final reader = await ZipReader.openBytes(bytes);
+      await expectLater(reader.readEntries(), throwsA(isA<ZipException>()));
+      await reader.close();
     });
 
     test('rejects malformed and reserved extra fields', () {
@@ -631,8 +636,8 @@ void main() {
       final bytes = ZipEncoder().encodeBytes([
         ZipEntryData.bytes('a.txt', List<int>.filled(100, 1)),
       ]);
-      final reader = ZipReader.decodeBytes(bytes);
-      final source = await reader.openRead(reader.entry('a.txt')!);
+      final reader = await ZipReader.openBytes(bytes);
+      final source = await reader.openRead((await reader.findEntry('a.txt'))!);
       await reader.close();
       await expectLater(source.read(Buffer(), 10), throwsStateError);
       await source.close();
@@ -648,15 +653,15 @@ void main() {
           extra: extra,
         ),
       ]);
-      final reader = ZipReader.decodeBytes(bytes);
-      final entry = reader.entries.single;
+      final reader = await ZipReader.openBytes(bytes);
+      final entry = (await reader.readEntries()).single;
       expect(entry.flags & 0x0800, 0x0800);
       expect(entry.comment, 'café');
       expect(entry.extra, extra);
       expect(await reader.readBytes(entry), utf8.encode('data'));
     });
 
-    test('only interprets Unix mode bits for Unix host systems', () {
+    test('only interprets Unix mode bits for Unix host systems', () async {
       final bytes = ZipEncoder().encodeBytes([
         ZipEntryData.bytes('link', const <int>[
           1,
@@ -666,14 +671,14 @@ void main() {
       ]);
       final central = _findSignature(bytes, 0x02014B50);
       _writeUint32(bytes, central + 38, 0xA1FF0000); // Unix symlink mode.
-      final unixReader = ZipReader.decodeBytes(bytes);
-      final unixEntry = unixReader.entries.single;
+      final unixReader = await ZipReader.openBytes(bytes);
+      final unixEntry = (await unixReader.readEntries()).single;
       expect(unixEntry.isSymlink, isTrue);
       expect(unixEntry.isDirectory, isFalse);
 
       _writeUint16(bytes, central + 4, 0x001E); // DOS/Windows host.
-      final dosReader = ZipReader.decodeBytes(bytes);
-      final dosEntry = dosReader.entries.single;
+      final dosReader = await ZipReader.openBytes(bytes);
+      final dosEntry = (await dosReader.readEntries()).single;
       expect(dosEntry.isSymlink, isFalse);
       expect(dosEntry.isDirectory, isFalse);
     });
@@ -744,9 +749,9 @@ void main() {
       await writer.close();
 
       final bytes = sink.takeBytes();
-      final reader = ZipReader.decodeBytes(bytes);
+      final reader = await ZipReader.openBytes(bytes);
       for (final name in <String>['a.txt', 'b.txt', 'dir/']) {
-        expect(reader.entry(name)!.extra, extra);
+        expect((await reader.findEntry(name))!.extra, extra);
       }
       final local = _findSignature(bytes, 0x04034B50);
       final nameLength = bytes[local + 26] + bytes[local + 27] * 0x100;
@@ -760,11 +765,11 @@ void main() {
         extra,
       );
       expect(
-        await reader.readBytes(reader.entry('a.txt')!),
+        await reader.readBytes((await reader.findEntry('a.txt'))!),
         utf8.encode('data'),
       );
       expect(
-        await reader.readBytes(reader.entry('b.txt')!),
+        await reader.readBytes((await reader.findEntry('b.txt'))!),
         utf8.encode('stream'),
       );
     });
@@ -779,12 +784,21 @@ void main() {
         ZipEntryData.directory('custom-dir', externalAttributes: 0x41C00010),
         ZipEntryData.symlink('link', 'target'),
       ]);
-      final reader = ZipReader.decodeBytes(bytes);
-      expect(reader.entry('file.txt')!.externalAttributes, 0x81A40000);
-      expect(reader.entry('custom.txt')!.externalAttributes, 0x81A00000);
-      expect(reader.entry('dir/')!.externalAttributes, 0x41ED0010);
-      expect(reader.entry('custom-dir/')!.externalAttributes, 0x41C00010);
-      final link = reader.entry('link')!;
+      final reader = await ZipReader.openBytes(bytes);
+      expect(
+        (await reader.findEntry('file.txt'))!.externalAttributes,
+        0x81A40000,
+      );
+      expect(
+        (await reader.findEntry('custom.txt'))!.externalAttributes,
+        0x81A00000,
+      );
+      expect((await reader.findEntry('dir/'))!.externalAttributes, 0x41ED0010);
+      expect(
+        (await reader.findEntry('custom-dir/'))!.externalAttributes,
+        0x41C00010,
+      );
+      final link = (await reader.findEntry('link'))!;
       expect(link.externalAttributes, 0xA1FF0000);
       expect(link.isSymlink, isTrue);
       expect(link.isDirectory, isFalse);
@@ -796,9 +810,15 @@ void main() {
       ], externalAttributes: 0x81A00000);
       await writer.addDirectory('wdir', externalAttributes: 0x41C00010);
       await writer.close();
-      final written = ZipReader.decodeBytes(sink.takeBytes());
-      expect(written.entry('w.txt')!.externalAttributes, 0x81A00000);
-      expect(written.entry('wdir/')!.externalAttributes, 0x41C00010);
+      final written = await ZipReader.openBytes(sink.takeBytes());
+      expect(
+        (await written.findEntry('w.txt'))!.externalAttributes,
+        0x81A00000,
+      );
+      expect(
+        (await written.findEntry('wdir/'))!.externalAttributes,
+        0x41C00010,
+      );
     });
 
     test('writes symlinks with encoder and writer', () async {
@@ -810,8 +830,8 @@ void main() {
           extra: const <int>[0x34, 0x12, 0x02, 0x00, 0xAA, 0xBB],
         ),
       ]);
-      final encodedReader = ZipReader.decodeBytes(encoded);
-      final encodedLink = encodedReader.entry('link')!;
+      final encodedReader = await ZipReader.openBytes(encoded);
+      final encodedLink = (await encodedReader.findEntry('link'))!;
       expect(encodedLink.isSymlink, isTrue);
       expect(encodedLink.isDirectory, isFalse);
       expect(encodedLink.compression, ZipCompression.store);
@@ -838,13 +858,13 @@ void main() {
         compression: ZipCompression.deflate,
       );
       await writer.close();
-      final reader = ZipReader.decodeBytes(sink.takeBytes());
-      final storeLink = reader.entry('link-store')!;
+      final reader = await ZipReader.openBytes(sink.takeBytes());
+      final storeLink = (await reader.findEntry('link-store'))!;
       expect(storeLink.isSymlink, isTrue);
       expect(storeLink.compression, ZipCompression.store);
       expect(storeLink.externalAttributes, 0xA1FF0000);
       expect(await reader.readBytes(storeLink), utf8.encode('target-store'));
-      final deflateLink = reader.entry('link-deflate')!;
+      final deflateLink = (await reader.findEntry('link-deflate'))!;
       expect(deflateLink.isSymlink, isTrue);
       expect(deflateLink.compression, ZipCompression.deflate);
       expect(
@@ -947,17 +967,17 @@ void main() {
         await writer.addDirectory('d', externalAttributes: 0x41C00010);
         await writer.close();
 
-        final reader = ZipReader.decodeBytes(sink.takeBytes());
-        expect(reader.entry('s')!.externalAttributes, 0x81A00000);
-        expect(reader.entry('l')!.externalAttributes, 0x81A00000);
-        expect(reader.entry('l')!.isSymlink, isFalse);
-        expect(reader.entry('d/')!.externalAttributes, 0x41C00010);
+        final reader = await ZipReader.openBytes(sink.takeBytes());
+        expect((await reader.findEntry('s'))!.externalAttributes, 0x81A00000);
+        expect((await reader.findEntry('l'))!.externalAttributes, 0x81A00000);
+        expect((await reader.findEntry('l'))!.isSymlink, isFalse);
+        expect((await reader.findEntry('d/'))!.externalAttributes, 0x41C00010);
         expect(
-          await reader.readBytes(reader.entry('s')!),
+          await reader.readBytes((await reader.findEntry('s'))!),
           utf8.encode('source'),
         );
         expect(
-          await reader.readBytes(reader.entry('l')!),
+          await reader.readBytes((await reader.findEntry('l'))!),
           utf8.encode('target'),
         );
       },
@@ -1008,15 +1028,24 @@ void main() {
       await writer.addSymlink('l', 'target', extra: maxZip64Extra);
       await writer.close();
 
-      final reader = ZipReader.decodeBytes(sink.takeBytes());
+      final reader = await ZipReader.openBytes(sink.takeBytes());
       for (final name in <String>['a', 's', 'd/', 'l']) {
-        final entry = reader.entry(name)!;
+        final entry = (await reader.findEntry(name))!;
         expect(entry.extra.length, 65535);
         expect(entry.extra.sublist(20), maxZip64Extra);
       }
-      expect(await reader.readBytes(reader.entry('a')!), const <int>[1]);
-      expect(await reader.readBytes(reader.entry('s')!), const <int>[2]);
-      expect(await reader.readBytes(reader.entry('l')!), utf8.encode('target'));
+      expect(
+        await reader.readBytes((await reader.findEntry('a'))!),
+        const <int>[1],
+      );
+      expect(
+        await reader.readBytes((await reader.findEntry('s'))!),
+        const <int>[2],
+      );
+      expect(
+        await reader.readBytes((await reader.findEntry('l'))!),
+        utf8.encode('target'),
+      );
 
       final nonZipSink = _CollectingSink();
       final nonZipWriter = ZipWriter(nonZipSink);
@@ -1033,8 +1062,11 @@ void main() {
         _ChunkedSource(Uint8List.fromList(const <int>[3])),
       );
       await nonZipWriter.close();
-      final nonZipReader = ZipReader.decodeBytes(nonZipSink.takeBytes());
-      expect(await nonZipReader.readBytes(nonZipReader.entry('s')!), [3]);
+      final nonZipReader = await ZipReader.openBytes(nonZipSink.takeBytes());
+      expect(
+        await nonZipReader.readBytes((await nonZipReader.findEntry('s'))!),
+        [3],
+      );
     });
 
     test(
@@ -1053,23 +1085,23 @@ void main() {
         await writer.addSymlink('l', 'target', extra: userExtra);
         await writer.close();
 
-        final reader = ZipReader.decodeBytes(sink.takeBytes());
+        final reader = await ZipReader.openBytes(sink.takeBytes());
         for (final name in <String>['a.txt', 'b.txt', 'd/', 'l']) {
-          final entry = reader.entry(name)!;
+          final entry = (await reader.findEntry(name))!;
           expect(entry.isZip64, isTrue);
           expect(entry.extra.length, 20 + userExtra.length);
           expect(entry.extra.sublist(20), userExtra);
         }
         expect(
-          await reader.readBytes(reader.entry('a.txt')!),
+          await reader.readBytes((await reader.findEntry('a.txt'))!),
           utf8.encode('a'),
         );
         expect(
-          await reader.readBytes(reader.entry('b.txt')!),
+          await reader.readBytes((await reader.findEntry('b.txt'))!),
           utf8.encode('b'),
         );
         expect(
-          await reader.readBytes(reader.entry('l')!),
+          await reader.readBytes((await reader.findEntry('l'))!),
           utf8.encode('target'),
         );
 
@@ -1084,8 +1116,8 @@ void main() {
           1,
         ], extra: largeExtra);
         await largeWriter.close();
-        final largeReader = ZipReader.decodeBytes(largeSink.takeBytes());
-        final largeEntry = largeReader.entry('large.txt')!;
+        final largeReader = await ZipReader.openBytes(largeSink.takeBytes());
+        final largeEntry = (await largeReader.findEntry('large.txt'))!;
         expect(largeEntry.extra.length, 65535);
         expect(largeEntry.extra.sublist(0, 4), [0x34, 0x12, 0xFB, 0xFF]);
         expect(await largeReader.readBytes(largeEntry), const <int>[1]);

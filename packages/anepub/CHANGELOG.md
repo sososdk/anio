@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Updated archive lookup for `anzip` 4.0.0's asynchronous lazy `ZipReader` API (`findEntry`), preserving percent-decoded path fallbacks.
 - Set `publish_to: none` so `anepub` is not published to pub.dev (Melos and the tag-based publish workflow also skip it).
 
 - Split hrefs at `#` before percent-decoding and after encoding so literal `#` in file names (for example `%23`) and `?`/`&` reserved path characters work in navigation, guide covers, and writer round-trips.

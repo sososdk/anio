@@ -122,7 +122,7 @@ void main() {
         (zip64: true, marker: true),
       ]) {
         final dest1 = hp(cfg.zip64 ? '/out1_z64' : '/out1_plain');
-        final fixture = buildMultiDiskZip(
+        final fixture = await buildMultiDiskZip(
           entries: entries,
           partCount: 5,
           splitDataEntries: const <int>{0, 1},

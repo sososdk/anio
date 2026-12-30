@@ -100,13 +100,13 @@ void main() {
             ),
           );
       final bytes = await EpubWriter.writeBook(builder.build());
-      final zip = ZipReader.decodeBytes(bytes);
+      final zip = await ZipReader.openBytes(bytes);
       expect(
-        zip.entries.map((entry) => entry.name),
+        (await zip.readEntries()).map((entry) => entry.name),
         contains('OEBPS/text/chap#one?x.xhtml'),
       );
       final opf = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
       );
       expect(opf, contains('href="text/chap%23one%3Fx.xhtml"'));
       await zip.close();
@@ -129,8 +129,10 @@ void main() {
       ..addChapter(EpubChapter(title: 'C', content: '<p>x</p>'));
 
     final bytes = await EpubWriter.writeBook(builder.build());
-    final zip = ZipReader.decodeBytes(bytes);
-    final opfBytes = await zip.readBytes(zip.entry('OEBPS/content.opf')!);
+    final zip = await ZipReader.openBytes(bytes);
+    final opfBytes = await zip.readBytes(
+      (await zip.findEntry('OEBPS/content.opf'))!,
+    );
     await zip.close();
     final document = XmlDocument.parse(utf8.decode(opfBytes));
     final ids = document.descendants
@@ -191,8 +193,10 @@ void main() {
         );
 
         final bytes = await EpubWriter.writeBook(book);
-        final zip = ZipReader.decodeBytes(bytes);
-        final opfBytes = await zip.readBytes(zip.entry('OEBPS/content.opf')!);
+        final zip = await ZipReader.openBytes(bytes);
+        final opfBytes = await zip.readBytes(
+          (await zip.findEntry('OEBPS/content.opf'))!,
+        );
         await zip.close();
         final document = XmlDocument.parse(utf8.decode(opfBytes));
         final elements = document.descendants.whereType<XmlElement>().toList();
@@ -233,9 +237,9 @@ void main() {
     );
 
     final written = await EpubWriter.writeBook(original);
-    final zip = ZipReader.decodeBytes(written);
+    final zip = await ZipReader.openBytes(written);
     final opfText = utf8.decode(
-      await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+      await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
     );
     await zip.close();
     expect(opfText, contains('href="$remoteHref"'));
@@ -325,9 +329,9 @@ void main() {
             ..setCover(coverPngBytes, path: 'cover.png')
             ..addChapter(EpubChapter(title: 'C', content: '<p>x</p>'));
       final bytes = await EpubWriter.writeBook(builder.build());
-      final zip = ZipReader.decodeBytes(bytes);
+      final zip = await ZipReader.openBytes(bytes);
       final opfText = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
       );
       await zip.close();
       final document = XmlDocument.parse(opfText);
@@ -390,9 +394,9 @@ void main() {
     };
     final original = await EpubReader.readBook(buildEpub(files));
     final written = await EpubWriter.writeBook(original);
-    final zip = ZipReader.decodeBytes(written);
+    final zip = await ZipReader.openBytes(written);
     final opfText = utf8.decode(
-      await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+      await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
     );
     await zip.close();
 

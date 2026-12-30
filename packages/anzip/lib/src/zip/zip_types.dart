@@ -289,6 +289,130 @@ final class ZipEntryData {
   final ZipEncryptionOptions? encryption;
 }
 
+/// How entry payloads are read by [ZipReader.openRead] and [ZipReader.readBytes].
+enum ZipEntryReadMode {
+  /// Reads small entries in one range and streams larger entries in chunks.
+  ///
+  /// [ZipReader.openRead] defaults to [chunked]; [ZipReader.readBytes]
+  /// defaults to [auto].
+  auto,
+
+  /// Always reads entries in chunks of [ZipEntryReadOptions.chunkSize].
+  chunked,
+
+  /// Reads the complete compressed payload in one range.
+  whole,
+}
+
+const int _maxZipReadBufferSize = 8 * 1024 * 1024;
+
+/// Options controlling ZIP random-access reading.
+final class ZipReaderOptions {
+  /// Creates reader options.
+  const ZipReaderOptions({
+    this.readChunkSize = 16 * 1024,
+    this.centralDirectoryWindowSize = 64 * 1024,
+    this.centralDirectoryCacheWindows = 4,
+    this.wholeEntryReadThreshold = 64 * 1024,
+  });
+
+  /// Chunk size used when streaming entry payloads.
+  final int readChunkSize;
+
+  /// Size of each window used to read the central directory on demand.
+  final int centralDirectoryWindowSize;
+
+  /// Maximum number of central-directory windows kept in memory.
+  final int centralDirectoryCacheWindows;
+
+  /// Compressed payload size at or below which [ZipEntryReadMode.auto]
+  /// reads the payload in one range. Set to `0` to disable whole-entry reads.
+  final int wholeEntryReadThreshold;
+
+  void _validate() {
+    if (readChunkSize <= 0) {
+      throw ArgumentError.value(
+        readChunkSize,
+        'readChunkSize',
+        'must be positive',
+      );
+    }
+    if (readChunkSize > _maxZipReadBufferSize) {
+      throw RangeError.range(
+        readChunkSize,
+        1,
+        _maxZipReadBufferSize,
+        'readChunkSize',
+      );
+    }
+    if (centralDirectoryWindowSize <= 0) {
+      throw ArgumentError.value(
+        centralDirectoryWindowSize,
+        'centralDirectoryWindowSize',
+        'must be positive',
+      );
+    }
+    if (centralDirectoryWindowSize > _maxZipReadBufferSize) {
+      throw RangeError.range(
+        centralDirectoryWindowSize,
+        1,
+        _maxZipReadBufferSize,
+        'centralDirectoryWindowSize',
+      );
+    }
+    if (centralDirectoryCacheWindows <= 0) {
+      throw ArgumentError.value(
+        centralDirectoryCacheWindows,
+        'centralDirectoryCacheWindows',
+        'must be positive',
+      );
+    }
+    if (wholeEntryReadThreshold < 0) {
+      throw RangeError.range(
+        wholeEntryReadThreshold,
+        0,
+        null,
+        'wholeEntryReadThreshold',
+      );
+    }
+  }
+}
+
+/// Options controlling how one entry is read.
+final class ZipEntryReadOptions {
+  /// Creates per-entry read options.
+  const ZipEntryReadOptions({
+    this.chunkSize,
+    this.mode = ZipEntryReadMode.chunked,
+    this.wholeEntryReadThreshold,
+  });
+
+  /// Overrides [ZipReaderOptions.readChunkSize] for this entry.
+  final int? chunkSize;
+
+  /// Selects chunked, whole-entry, or automatic reading.
+  final ZipEntryReadMode mode;
+
+  /// Overrides [ZipReaderOptions.wholeEntryReadThreshold] for this entry.
+  final int? wholeEntryReadThreshold;
+
+  void _validate() {
+    final value = chunkSize;
+    if (value != null) {
+      if (value <= 0) {
+        throw ArgumentError.value(value, 'chunkSize', 'must be positive');
+      }
+      if (value > _maxZipReadBufferSize) {
+        throw RangeError.range(value, 1, _maxZipReadBufferSize, 'chunkSize');
+      }
+    }
+    final threshold = wholeEntryReadThreshold;
+    if (threshold != null && threshold < 0) {
+      throw RangeError.range(threshold, 0, null, 'wholeEntryReadThreshold');
+    }
+  }
+}
+
 int? _validateExternalAttributes(int? value) {
   if (value == null) return null;
   if (value < 0 || value > _maxUint32) {

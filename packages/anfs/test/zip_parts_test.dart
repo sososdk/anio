@@ -152,7 +152,7 @@ void main() {
   test('opens multi-part readers and ZipFileSystem views in memory', () async {
     final raw = fs_memory.newFileSystemMemory();
     final fs = FileSystem.of(raw);
-    final fixture = buildMultiDiskZip(
+    final fixture = await buildMultiDiskZip(
       entries: [
         anzip.ZipEntryData.bytes(
           'a.txt',
@@ -179,11 +179,11 @@ void main() {
     final reader = await openZipReaderParts(fs, paths);
     expect(reader.comment, 'anfs split');
     expect(
-      await reader.readBytes(reader.entry('a.txt')!),
+      await reader.readBytes((await reader.findEntry('a.txt'))!),
       utf8.encode('first part content'),
     );
     expect(
-      await reader.readBytes(reader.entry('dir/b.txt')!),
+      await reader.readBytes((await reader.findEntry('dir/b.txt'))!),
       utf8.encode('second part content'),
     );
     await reader.close();
@@ -214,7 +214,7 @@ void main() {
     () async {
       final raw = fs_memory.newFileSystemMemory();
       final plain = FileSystem.of(raw);
-      final fixture = buildMultiDiskZip(
+      final fixture = await buildMultiDiskZip(
         entries: [
           anzip.ZipEntryData.bytes('data.bin', utf8.encode('payload data')),
         ],
@@ -260,7 +260,7 @@ void main() {
       );
       expect(missingCounting.closeCount, missingCounting.openCount);
 
-      final conflictFixture = buildMultiDiskZip(
+      final conflictFixture = await buildMultiDiskZip(
         entries: [
           anzip.ZipEntryData.bytes('node', const <int>[1]),
           anzip.ZipEntryData.bytes('node/child.txt', const <int>[2]),
@@ -288,7 +288,7 @@ void main() {
     () async {
       final memory = fs_memory.newFileSystemMemory();
       final restricted = FileSystem.of(_NoRandomAccessFs(memory));
-      final fixture = buildMultiDiskZip(
+      final fixture = await buildMultiDiskZip(
         entries: [
           anzip.ZipEntryData.bytes(
             'entry.txt',

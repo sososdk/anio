@@ -25,9 +25,12 @@ export 'package:anzip/anzip.dart'
         ZipEncryption,
         ZipEncryptionOptions,
         ZipEntry,
+        ZipEntryReadMode,
+        ZipEntryReadOptions,
         ZipEntrySource,
         ZipException,
         ZipReader,
+        ZipReaderOptions,
         ZipRewriter;
 
 part 'src/zip/zip_random_access.dart';
@@ -43,9 +46,13 @@ part 'src/zip/zip_update.dart';
 /// from a file handle without loading the whole archive into memory. Otherwise
 /// the archive bytes are read into memory first. The returned reader owns the
 /// underlying input; close it when finished.
-Future<ZipReader> openZipReader(FileSystem fileSystem, Path zipPath) async {
+Future<ZipReader> openZipReader(
+  FileSystem fileSystem,
+  Path zipPath, {
+  ZipReaderOptions options = const ZipReaderOptions(),
+}) async {
   final input = await _openZipRandomAccess(fileSystem, zipPath);
-  return ZipReader.open(input);
+  return ZipReader.open(input, options: options);
 }
 
 /// Opens and parses a multi-disk ZIP archive from ordered [zipPaths].
@@ -60,8 +67,10 @@ Future<ZipReader> openZipReader(FileSystem fileSystem, Path zipPath) async {
 /// Multi-part updates are not supported; this reader is read-only.
 Future<ZipReader> openZipReaderParts(
   FileSystem fileSystem,
-  List<Path> zipPaths,
-) => _openZipReaderParts(fileSystem, List<Path>.of(zipPaths));
+  List<Path> zipPaths, {
+  ZipReaderOptions options = const ZipReaderOptions(),
+}) =>
+    _openZipReaderParts(fileSystem, List<Path>.of(zipPaths), options: options);
 
 /// Opens a multi-disk ZIP archive as a read-only [ZipFileSystem].
 ///
@@ -72,7 +81,13 @@ Future<ZipFileSystem> openZipParts(
   FileSystem fileSystem,
   List<Path> zipPaths, {
   String? password,
-}) => _openZipParts(fileSystem, List<Path>.of(zipPaths), password: password);
+  ZipReaderOptions options = const ZipReaderOptions(),
+}) => _openZipParts(
+  fileSystem,
+  List<Path>.of(zipPaths),
+  password: password,
+  options: options,
+);
 
 /// Opens a single-disk ZIP archive stored in [fileSystem] at [zipPath] as a
 /// read-only [ZipFileSystem]. Multi-disk archives use [openZipParts].
@@ -88,31 +103,47 @@ Future<ZipFileSystem> openZip(
   FileSystem fileSystem,
   Path zipPath, {
   String? password,
-}) => _openZip(fileSystem, zipPath, password: password);
+  ZipReaderOptions options = const ZipReaderOptions(),
+}) => _openZip(fileSystem, zipPath, password: password, options: options);
 
 /// File system extensions for opening ZIP archives stored in files.
 extension FileSystemZipExtensions on FileSystem {
   /// Opens and parses the ZIP archive at [zipPath].
   ///
   /// See [openZipReader] for ownership and memory behavior.
-  Future<ZipReader> openZipReader(Path zipPath) =>
-      _openZipReader(this, zipPath);
+  Future<ZipReader> openZipReader(
+    Path zipPath, {
+    ZipReaderOptions options = const ZipReaderOptions(),
+  }) => _openZipReader(this, zipPath, options: options);
 
   /// Opens and parses multi-disk [zipPaths] in disk-number order.
-  Future<ZipReader> openZipReaderParts(List<Path> zipPaths) =>
-      _openZipReaderParts(this, List<Path>.of(zipPaths));
+  Future<ZipReader> openZipReaderParts(
+    List<Path> zipPaths, {
+    ZipReaderOptions options = const ZipReaderOptions(),
+  }) => _openZipReaderParts(this, List<Path>.of(zipPaths), options: options);
 
   /// Opens multi-disk [zipPaths] as a read-only [ZipFileSystem].
   ///
   /// [password] is passed to encrypted entries; unencrypted entries ignore it.
-  Future<ZipFileSystem> openZipParts(List<Path> zipPaths, {String? password}) =>
-      _openZipParts(this, List<Path>.of(zipPaths), password: password);
+  Future<ZipFileSystem> openZipParts(
+    List<Path> zipPaths, {
+    String? password,
+    ZipReaderOptions options = const ZipReaderOptions(),
+  }) => _openZipParts(
+    this,
+    List<Path>.of(zipPaths),
+    password: password,
+    options: options,
+  );
 
   /// Opens the ZIP archive at [zipPath] as a read-only [ZipFileSystem].
   ///
   /// See [openZip] for ownership, password, and close requirements.
-  Future<ZipFileSystem> openZip(Path zipPath, {String? password}) =>
-      _openZip(this, zipPath, password: password);
+  Future<ZipFileSystem> openZip(
+    Path zipPath, {
+    String? password,
+    ZipReaderOptions options = const ZipReaderOptions(),
+  }) => _openZip(this, zipPath, password: password, options: options);
 
   /// Extracts the ZIP archive at [zipPath] into [destinationDirectory].
   ///
@@ -409,19 +440,24 @@ Future<void> extractZipStream(
   maxTotalUncompressedBytes: maxTotalUncompressedBytes,
 );
 
-Future<ZipReader> _openZipReader(FileSystem fileSystem, Path zipPath) async {
+Future<ZipReader> _openZipReader(
+  FileSystem fileSystem,
+  Path zipPath, {
+  ZipReaderOptions options = const ZipReaderOptions(),
+}) async {
   final input = await _openZipRandomAccess(fileSystem, zipPath);
-  return ZipReader.open(input);
+  return ZipReader.open(input, options: options);
 }
 
 Future<ZipFileSystem> _openZip(
   FileSystem fileSystem,
   Path zipPath, {
   String? password,
+  ZipReaderOptions options = const ZipReaderOptions(),
 }) async {
-  final reader = await _openZipReader(fileSystem, zipPath);
+  final reader = await _openZipReader(fileSystem, zipPath, options: options);
   try {
-    final root = _buildZipTree(reader);
+    final root = await _buildZipTree(reader);
     return ZipFileSystem._(reader, root, password: password);
   } catch (_) {
     try {
@@ -435,8 +471,9 @@ Future<ZipFileSystem> _openZip(
 
 Future<ZipReader> _openZipReaderParts(
   FileSystem fileSystem,
-  List<Path> zipPaths,
-) async {
+  List<Path> zipPaths, {
+  ZipReaderOptions options = const ZipReaderOptions(),
+}) async {
   final inputs = <ZipRandomAccess>[];
   try {
     for (final path in zipPaths) {
@@ -452,17 +489,22 @@ Future<ZipReader> _openZipReaderParts(
     }
     rethrow;
   }
-  return ZipReader.openParts(inputs);
+  return ZipReader.openParts(inputs, options: options);
 }
 
 Future<ZipFileSystem> _openZipParts(
   FileSystem fileSystem,
   List<Path> zipPaths, {
   String? password,
+  ZipReaderOptions options = const ZipReaderOptions(),
 }) async {
-  final reader = await _openZipReaderParts(fileSystem, zipPaths);
+  final reader = await _openZipReaderParts(
+    fileSystem,
+    zipPaths,
+    options: options,
+  );
   try {
-    final root = _buildZipTree(reader);
+    final root = await _buildZipTree(reader);
     return ZipFileSystem._(reader, root, password: password);
   } catch (_) {
     try {

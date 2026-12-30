@@ -136,13 +136,13 @@ void main() {
       ),
     ]);
 
-    final reader = ZipReader.decodeBytes(bytes);
+    final reader = await ZipReader.openBytes(bytes);
     try {
-      final plain = reader.entry('plain.txt')!;
+      final plain = (await reader.findEntry('plain.txt'))!;
       expect(plain.isEncrypted, isFalse);
       expect(await reader.readBytes(plain), utf8.encode('plain'));
 
-      final zcStore = reader.entry('zipcrypto_store.bin')!;
+      final zcStore = (await reader.findEntry('zipcrypto_store.bin'))!;
       expect(zcStore.isEncrypted, isTrue);
       expect(zcStore.compressionMethod, 0);
       expect(zcStore.compression, ZipCompression.store);
@@ -152,7 +152,7 @@ void main() {
       expect(await reader.readBytes(zcStore, password: 'zip-secret'), payload);
       expect(zcStore.crc32, isNot(0));
 
-      final zcDeflate = reader.entry('zipcrypto_deflate.bin')!;
+      final zcDeflate = (await reader.findEntry('zipcrypto_deflate.bin'))!;
       expect(zcDeflate.isEncrypted, isTrue);
       expect(zcDeflate.compressionMethod, 8);
       expect(zcDeflate.compression, ZipCompression.deflate);
@@ -167,7 +167,7 @@ void main() {
         'aes256_store.bin',
         'aes256_deflate.bin',
       ]) {
-        final entry = reader.entry(name)!;
+        final entry = (await reader.findEntry(name))!;
         expect(entry.isEncrypted, isTrue, reason: name);
         expect(entry.compressionMethod, 99, reason: name);
         expect(entry.crc32, 0, reason: name);
@@ -184,19 +184,19 @@ void main() {
         );
       }
       expect(
-        reader.entry('aes128_store.bin')!.compression,
+        (await reader.findEntry('aes128_store.bin'))!.compression,
         ZipCompression.store,
       );
       expect(
-        reader.entry('aes192_deflate.bin')!.compression,
+        (await reader.findEntry('aes192_deflate.bin'))!.compression,
         ZipCompression.deflate,
       );
 
-      final directory = reader.entry('dir/')!;
+      final directory = (await reader.findEntry('dir/'))!;
       expect(directory.isDirectory, isTrue);
       expect(directory.isEncrypted, isFalse);
 
-      final link = reader.entry('link.txt')!;
+      final link = (await reader.findEntry('link.txt'))!;
       expect(link.isSymlink, isTrue);
       expect(link.isEncrypted, isTrue);
       expect(
@@ -225,28 +225,28 @@ void main() {
         ),
       ),
     ]);
-    final reader = ZipReader.decodeBytes(bytes);
+    final reader = await ZipReader.openBytes(bytes);
     try {
       expect(
         await reader.readBytes(
-          reader.entry('empty-password.txt')!,
+          (await reader.findEntry('empty-password.txt'))!,
           password: '',
         ),
         utf8.encode('empty password'),
       );
       await expectLater(
-        reader.readBytes(reader.entry('empty-password.txt')!),
+        reader.readBytes((await reader.findEntry('empty-password.txt'))!),
         throwsA(isA<ZipException>()),
       );
       expect(
         await reader.readBytes(
-          reader.entry('密钥.txt')!,
+          (await reader.findEntry('密钥.txt'))!,
           password: '密码-pässwörd',
         ),
         utf8.encode('utf8 password'),
       );
       await expectLater(
-        reader.readBytes(reader.entry('密钥.txt')!, password: '密码'),
+        reader.readBytes((await reader.findEntry('密钥.txt'))!, password: '密码'),
         throwsA(isA<ZipException>()),
       );
     } finally {
@@ -260,9 +260,9 @@ void main() {
         encryption: const ZipEncryptionOptions(password: 'secret'),
       ),
     ], zip64: true);
-    final zip64Reader = ZipReader.decodeBytes(zip64);
+    final zip64Reader = await ZipReader.openBytes(zip64);
     try {
-      final entry = zip64Reader.entry('zip64.txt')!;
+      final entry = (await zip64Reader.findEntry('zip64.txt'))!;
       expect(entry.isZip64, isTrue);
       expect(entry.versionNeeded, 51);
       expect(entry.compressionMethod, 99);
@@ -352,14 +352,14 @@ void main() {
           await writer.close();
 
           final bytes = sink.takeBytes();
-          final reader = ZipReader.decodeBytes(bytes);
+          final reader = await ZipReader.openBytes(bytes);
           try {
             for (final prefix in <String>[
               'bytes',
               if (compression == ZipCompression.deflate) 'source',
             ]) {
               final name = '$prefix-${testCase.name}-${compression.name}.bin';
-              final entry = reader.entry(name)!;
+              final entry = (await reader.findEntry(name))!;
               expect(entry.isEncrypted, isTrue, reason: name);
               expect(entry.flags & 0x0008, prefix == 'source' ? 0x0008 : 0);
               expect(
@@ -374,9 +374,9 @@ void main() {
                 reason: name,
               );
             }
-            final link = reader.entry(
+            final link = (await reader.findEntry(
               'link-${testCase.name}-${compression.name}',
-            )!;
+            ))!;
             expect(link.isEncrypted, isTrue);
             expect(
               await reader.readBytes(link, password: testCase.password),
@@ -384,11 +384,11 @@ void main() {
             );
             expect(
               await reader.readBytes(
-                reader.entry('plain-${testCase.name}.txt')!,
+                (await reader.findEntry('plain-${testCase.name}.txt'))!,
               ),
               utf8.encode('plain'),
             );
-            expect(reader.entry('dir/')!.isEncrypted, isFalse);
+            expect((await reader.findEntry('dir/'))!.isEncrypted, isFalse);
           } finally {
             await reader.close();
           }
@@ -457,7 +457,7 @@ void main() {
     await writer.close();
     final bytes = sink.takeBytes();
 
-    final reader = ZipReader.decodeBytes(bytes);
+    final reader = await ZipReader.openBytes(bytes);
     try {
       expect(reader.isZip64, isTrue);
       for (final name in const <String>[
@@ -465,7 +465,7 @@ void main() {
         'aes64-stream.bin',
         'zc64-known.bin',
       ]) {
-        final entry = reader.entry(name)!;
+        final entry = (await reader.findEntry(name))!;
         expect(entry.isZip64, isTrue, reason: name);
         expect(entry.isEncrypted, isTrue, reason: name);
         expect(
@@ -474,7 +474,7 @@ void main() {
           reason: name,
         );
       }
-      expect(reader.entry('aes64-known.bin')!.versionNeeded, 51);
+      expect((await reader.findEntry('aes64-known.bin'))!.versionNeeded, 51);
     } finally {
       await reader.close();
     }
@@ -528,22 +528,25 @@ void main() {
       await writer.close();
       final bytes = sink.takeBytes();
 
-      final reader = ZipReader.decodeBytes(bytes);
+      final reader = await ZipReader.openBytes(bytes);
       try {
         expect(
-          await reader.readBytes(reader.entry('empty.txt')!, password: ''),
+          await reader.readBytes(
+            (await reader.findEntry('empty.txt'))!,
+            password: '',
+          ),
           utf8.encode('empty password stream'),
         );
         expect(
           await reader.readBytes(
-            reader.entry('empty-store.txt')!,
+            (await reader.findEntry('empty-store.txt'))!,
             password: '',
           ),
           utf8.encode('empty password stored stream'),
         );
         expect(
           await reader.readBytes(
-            reader.entry('密钥.txt')!,
+            (await reader.findEntry('密钥.txt'))!,
             password: '密码-pässwörd',
           ),
           utf8.encode('utf8 stream'),

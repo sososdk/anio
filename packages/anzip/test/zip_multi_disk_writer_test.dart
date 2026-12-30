@@ -303,46 +303,59 @@ void main() {
       final reader = await _openParts(parts);
       try {
         expect(reader.comment, 'multi comment');
-        expect(await reader.readBytes(reader.entry('store.bin')!), large);
-        expect(await reader.readBytes(reader.entry('deflate.txt')!), text);
         expect(
-          await reader.readBytes(reader.entry('streamed-deflate.bin')!),
+          await reader.readBytes((await reader.findEntry('store.bin'))!),
           large,
         );
         expect(
-          await reader.readBytes(reader.entry('streamed-store.bin')!),
-          large,
+          await reader.readBytes((await reader.findEntry('deflate.txt'))!),
+          text,
         );
         expect(
-          await reader.readBytes(reader.entry('zc.bin')!, password: 'zc-pass'),
+          await reader.readBytes(
+            (await reader.findEntry('streamed-deflate.bin'))!,
+          ),
           large,
         );
         expect(
           await reader.readBytes(
-            reader.entry('aes-stream.bin')!,
+            (await reader.findEntry('streamed-store.bin'))!,
+          ),
+          large,
+        );
+        expect(
+          await reader.readBytes(
+            (await reader.findEntry('zc.bin'))!,
+            password: 'zc-pass',
+          ),
+          large,
+        );
+        expect(
+          await reader.readBytes(
+            (await reader.findEntry('aes-stream.bin'))!,
             password: 'aes-pass',
           ),
           large,
         );
         expect(
           await reader.readBytes(
-            reader.entry('aes-store.bin')!,
+            (await reader.findEntry('aes-store.bin'))!,
             password: 'aes-pass',
           ),
           large,
         );
         expect(
           await reader.readBytes(
-            reader.entry('link.txt')!,
+            (await reader.findEntry('link.txt'))!,
             password: 'aes-pass',
           ),
           utf8.encode('store.bin'),
         );
         expect(
-          await reader.readBytes(reader.entry('plain.txt')!),
+          await reader.readBytes((await reader.findEntry('plain.txt'))!),
           utf8.encode('plain sibling'),
         );
-        expect(reader.entry('dir/')!.isDirectory, isTrue);
+        expect((await reader.findEntry('dir/'))!.isDirectory, isTrue);
       } finally {
         await reader.close();
       }
@@ -410,8 +423,14 @@ void main() {
 
         final reader = await _openParts(parts);
         try {
-          expect(await reader.readBytes(reader.entry('one.bin')!), data);
-          expect(await reader.readBytes(reader.entry('two.bin')!), data);
+          expect(
+            await reader.readBytes((await reader.findEntry('one.bin'))!),
+            data,
+          );
+          expect(
+            await reader.readBytes((await reader.findEntry('two.bin'))!),
+            data,
+          );
         } finally {
           await reader.close();
         }
@@ -451,12 +470,15 @@ void main() {
         expect(zipReader.comment, 'zip64 多卷');
         expect(
           await zipReader.readBytes(
-            zipReader.entry('secret.bin')!,
+            (await zipReader.findEntry('secret.bin'))!,
             password: 'secret',
           ),
           data,
         );
-        expect(await zipReader.readBytes(zipReader.entry('stream.bin')!), data);
+        expect(
+          await zipReader.readBytes((await zipReader.findEntry('stream.bin'))!),
+          data,
+        );
       } finally {
         await zipReader.close();
       }
@@ -480,7 +502,9 @@ void main() {
       final markerReader = await _openParts(markerParts);
       try {
         expect(
-          await markerReader.readBytes(markerReader.entry('a' * 60)!),
+          await markerReader.readBytes(
+            (await markerReader.findEntry('a' * 60))!,
+          ),
           utf8.encode('marker boundary'),
         );
       } finally {
@@ -499,7 +523,7 @@ void main() {
       expect(emptyParts, hasLength(1));
       final emptyReader = await _openParts(emptyParts);
       try {
-        expect(emptyReader.entries, isEmpty);
+        expect((await emptyReader.readEntries()), isEmpty);
       } finally {
         await emptyReader.close();
       }
@@ -532,7 +556,7 @@ void main() {
     final reader = await _openParts(parts);
     try {
       expect(
-        await reader.readBytes(reader.entry('a.bin')!),
+        await reader.readBytes((await reader.findEntry('a.bin'))!),
         List<int>.filled(1000, 7),
       );
     } finally {
@@ -588,7 +612,9 @@ void main() {
       await headerWriter.close();
       final hReader = await _openParts(headerParts);
       try {
-        expect(await hReader.readBytes(hReader.entry('ok.bin')!), [1]);
+        expect(await hReader.readBytes((await hReader.findEntry('ok.bin'))!), [
+          1,
+        ]);
       } finally {
         await hReader.close();
       }
@@ -725,9 +751,9 @@ void main() {
         for (final part in parts) ZipRandomAccess.fromBytes(part.bytes()),
       ]);
       try {
-        expect(reader.entries.length, 65536);
-        final prev = reader.entries[65534];
-        final last = reader.entries[65535];
+        expect((await reader.readEntries()).length, 65536);
+        final prev = (await reader.readEntries())[65534];
+        final last = (await reader.readEntries())[65535];
         expect(prev.name, 'd0000000000000065534/');
         expect(prev.isZip64, isFalse);
         expect(prev.extra, isEmpty);

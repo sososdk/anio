@@ -1176,8 +1176,8 @@ void main() {
 
       // Tampered AES tag before descriptor fails HMAC before replacing target.
       final tampered = Uint8List.fromList(archive);
-      final zr = anzip.ZipReader.decodeBytes(archive);
-      final firstEntry = zr.entries.first;
+      final zr = await anzip.ZipReader.openBytes(archive);
+      final firstEntry = (await zr.readEntries()).first;
       final lh = firstEntry.localHeaderOffset;
       final nameLen = tampered[lh + 26] | (tampered[lh + 27] << 8);
       final extraLen = tampered[lh + 28] | (tampered[lh + 29] << 8);

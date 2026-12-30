@@ -247,7 +247,7 @@ void main() {
 
       // Unsigned descriptor archive cut at every byte around descriptor area.
       final signedDesc = await _writerArchive(deflateStream: true);
-      final descSig = _findDescSigNearEnd(signedDesc);
+      final descSig = await _findDescSigNearEnd(signedDesc);
       final unsigned = _withoutBytes(signedDesc, descSig, 4);
       final unsignedReader = ZipStreamReader.fromParts(
         _sourcesFor(unsigned, <int>[
@@ -270,7 +270,7 @@ void main() {
     'fromParts does not strip a descriptor signature at a later part start',
     () async {
       final archive = await _writerArchive(deflateStream: true);
-      final descSig = _findDescSigNearEnd(archive);
+      final descSig = await _findDescSigNearEnd(archive);
       // Cut exactly before the descriptor's 0x08074B50 signature, so part k+1
       // begins with 50 4B 07 08. Only a global-start stripper would eat it.
       final reader = ZipStreamReader.fromParts(
@@ -533,9 +533,9 @@ int _localDataOffsetOfSecond(Uint8List archive) {
   return secondLh + 30 + nameLen + extraLen;
 }
 
-int _findDescSigNearEnd(Uint8List archive) {
-  final reader = ZipReader.decodeBytes(archive);
-  final second = reader.entries[1];
+Future<int> _findDescSigNearEnd(Uint8List archive) async {
+  final reader = await ZipReader.openBytes(archive);
+  final second = (await reader.readEntries())[1];
   final dataStart = _localDataOffsetOfSecond(archive);
   return dataStart + second.compressedSize;
 }

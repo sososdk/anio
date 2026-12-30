@@ -8,9 +8,14 @@ archive libraries.
 ## Features
 
 - **`ZipReader`** — parse a single-disk archive from a `ZipRandomAccess` input
-  or from an in-memory byte buffer with `ZipReader.decodeBytes`; open ordered
-  multi-disk parts with `ZipReader.openParts`; decrypt ZipCrypto and WinZip AES
-  entries on read with `password`.
+  or from an in-memory byte buffer with `ZipReader.openBytes`; open ordered
+  multi-disk parts with `ZipReader.openParts`; read central-directory entries
+  on demand through bounded windows; decrypt ZipCrypto and WinZip AES entries
+  on read with `password`.
+- **Byte-range efficiency** — opening reads only the final 22-byte EOCD for
+  archives without comments, central-directory windows are configurable and
+  LRU-cached, entry payload chunks are configurable, and small entries can be
+  read whole in one range.
 - **`ZipStreamReader`** — sequentially parse a ZIP stream without random
   access, streaming each entry while it is read. `ZipStreamReader.fromParts`
   reads ordered part streams as one continuous byte stream.
@@ -41,7 +46,7 @@ archive libraries.
 
 ```yaml
 dependencies:
-  anzip: ^3.9.0
+  anzip: ^4.0.0
 ```
 
 ## Quick start
@@ -59,8 +64,8 @@ Future<void> main() async {
   ]);
 
   // Parse and read it.
-  final reader = ZipReader.decodeBytes(bytes);
-  for (final entry in reader.entries) {
+  final reader = await ZipReader.openBytes(bytes);
+  for (final entry in await reader.readEntries()) {
     if (entry.isDirectory) {
       print('${entry.name} (directory)');
       continue;
@@ -77,7 +82,7 @@ Future<void> main() async {
 
 ```dart
 final reader = await ZipReader.open(ZipRandomAccess.fromBytes(archiveBytes));
-final entry = reader.entry('large.bin')!;
+final entry = (await reader.findEntry('large.bin'))!;
 final source = (await reader.openRead(entry)).buffer();
 try {
   final bytes = await source.readByteArray();
@@ -89,9 +94,34 @@ await reader.close();
 ```
 
 `ZipReader.open` requires random access because the ZIP central directory is
-located at the end of the archive. `ZipEntrySource` streams decompressed data
-of a single entry; the rest of the archive stays on disk or in the backing
-input.
+located at the end of the archive. Opening reads only the EOCD/ZIP64 records;
+central-directory entries are loaded on demand in windows. `ZipEntrySource`
+streams decompressed data of a single entry; the rest of the archive stays on
+disk or in the backing input.
+
+### Byte-range options
+
+```dart
+final reader = await ZipReader.open(
+  input,
+  options: const ZipReaderOptions(
+    readChunkSize: 16 * 1024,
+    centralDirectoryWindowSize: 64 * 1024,
+    centralDirectoryCacheWindows: 4,
+    wholeEntryReadThreshold: 64 * 1024,
+  ),
+);
+final entry = await reader.findEntry('large.bin');
+final source = await reader.openRead(
+  entry!,
+  options: const ZipEntryReadOptions(
+    mode: ZipEntryReadMode.chunked,
+    chunkSize: 32 * 1024,
+  ),
+);
+// readBytes defaults to ZipEntryReadMode.auto and reads small entries whole.
+final small = await reader.readBytes(entry);
+```
 
 ### Native VM files
 
@@ -102,7 +132,7 @@ VM-only entrypoint `package:anzip/io.dart`:
 import 'package:anzip/io.dart';
 
 final reader = await openZipReader('/path/to/archive.zip');
-final entry = reader.entry('large.bin')!;
+final entry = (await reader.findEntry('large.bin'))!;
 final source = (await reader.openRead(entry)).buffer();
 try {
   final bytes = await source.readByteArray();
@@ -142,7 +172,7 @@ final reader = await ZipReader.openParts([
   ZipRandomAccess.fromBytes(zipBytes),
 ]);
 try {
-  final entry = reader.entry('large.bin')!;
+  final entry = (await reader.findEntry('large.bin'))!;
   final content = await reader.readBytes(entry);
   print('${content.length} bytes');
 } finally {
@@ -344,9 +374,9 @@ Deflate as the underlying compression. Decryption uses `pointycastle` (pure Dart
 and works on both VM and Web platforms.
 
 ```dart
-final reader = ZipReader.decodeBytes(encryptedZipBytes);
+final reader = await ZipReader.openBytes(encryptedZipBytes);
 try {
-  final entry = reader.entry('secret.txt')!;
+  final entry = (await reader.findEntry('secret.txt'))!;
   final plain = await reader.readBytes(entry, password: 'my password');
   print(utf8.decode(plain));
 } finally {
@@ -452,7 +482,7 @@ VM and on JavaScript/WebAssembly targets. Larger values are rejected with
 archive to an `AsyncSink`:
 
 ```dart
-final reader = ZipReader.decodeBytes(oldBytes);
+final reader = await ZipReader.openBytes(oldBytes);
 final writer = ZipRewriter(
   reader,
   sink,
@@ -531,12 +561,12 @@ Reading never rewrites or rejects unsafe entry names beyond structural and
 encoding validation. Before writing entries to disk, validate them explicitly:
 
 ```dart
-for (final entry in reader.entries) {
+for (final entry in await reader.readEntries()) {
   final safePath = normalizeZipEntryPath(entry.name);
   print('${entry.name} -> $safePath');
 }
 // Or validate all entries plus cross-entry conflicts at once:
-final safeMap = reader.safeEntryPaths();
+final safeMap = await reader.safeEntryPaths();
 ```
 
 - `normalizeZipEntryPath(name)` throws `ZipException` for NUL bytes, leading
@@ -544,7 +574,7 @@ final safeMap = reader.safeEntryPaths();
   segment (including `a/../b`), or empty results such as `.`/`./`. It converts
   `\` to `/`, collapses `.` and repeated separators, and keeps a trailing `/`.
 - `ZipReader.safeEntryPaths()` returns an unmodifiable `Map<ZipEntry, String>`
-  and additionally rejects duplicate non-directory normalized paths,
+  (async) and additionally rejects duplicate non-directory normalized paths,
   file/directory collisions, and file/symlink ancestor conflicts (for example
   file `a` with entry `a/b`). Duplicate directory entries are allowed. It treats
   symlinks as non-directory entries and does not validate symlink target strings
@@ -610,12 +640,13 @@ final safeMap = reader.safeEntryPaths();
   unsigned-only matches are rejected. An unsigned Deflate descriptor with no
   signature whose CRC32 equals the descriptor signature cannot be identified
   as unsigned.
-- Encrypted entries are visible in `entries` with `isEncrypted == true`.
+- Encrypted entries are visible in `readEntries()`/`findEntry()` with
+  `isEncrypted == true`.
   ZipCrypto and WinZip AES entries can be read with `openRead`/`readBytes` and
   `password`; non-AES strong encryption and unsupported AES parameters throw
   `ZipException`. AES writing always uses AE-2; directories are never encrypted.
   Multi-disk archives are rejected by
-  `ZipReader.open`/`decodeBytes` and are accepted only by
+  `ZipReader.open`/`openBytes` and are accepted only by
   `ZipReader.openParts` with valid disk fields.
 - Entry names, comments, and extra fields are preserved as stored. `anzip`
   itself does not write extracted files to a filesystem (`extractZip` in
@@ -624,7 +655,7 @@ final safeMap = reader.safeEntryPaths();
   `ZipReader.safeEntryPaths()`: they reject NUL, absolute/UNC/drive paths, and
   any `..` segment, and `safeEntryPaths()` additionally rejects duplicate
   non-directory paths, file/directory collisions, and non-directory ancestor
-  paths. Both throw `ZipException` and leave `entries` unchanged. Callers that
+  paths. Both throw `ZipException` and leave parsed metadata unchanged. Callers that
   extract files must also resolve destinations against a trusted root and
   handle symlinks/reserved names for their target OS.
 - Entry names and comments that are entirely ASCII are encoded without the
@@ -636,7 +667,7 @@ final safeMap = reader.safeEntryPaths();
   archive comments as UTF-8.
 - File entries (as opposed to directories) must not have names ending with
   `/`; such names are rejected when writing.
-- `ZipReader.decodeBytes` retains the supplied `Uint8List` without copying;
+- `ZipReader.openBytes` retains the supplied `Uint8List` without copying;
   callers must not modify it while the reader is in use.
 - DOS timestamps have two-second precision and no time zone. The `DateTime`
   fields are used as local wall-clock values without conversion; years must
@@ -649,9 +680,10 @@ final safeMap = reader.safeEntryPaths();
 - Custom `externalAttributes` are written as raw 32-bit values. The default
   Unix attributes are `0100644` for files, `040755` plus the DOS directory bit
   for directories, and `0120777` for symbolic links.
-- `ZipReader.open` reads the central directory into memory (and `openParts` does
-  the same for multi-disk input). Entry data is streamed only while reading an
-  entry.
+- `ZipReader.open` reads only EOCD/ZIP64 records up front and loads the central
+  directory on demand in windows (and `openParts` does the same for multi-disk
+  input). Entry data is streamed only while reading an entry; `readBytes`
+  automatically reads small compressed entries whole by default.
 
 ## Development
 

@@ -123,11 +123,12 @@ Future<void> _extractWithReader(
   required int? maxEntries,
   required int? maxTotalUncompressedBytes,
 }) async {
-  final paths = reader.safeEntryPaths();
-  _checkExtractLimits(reader, maxEntries, maxTotalUncompressedBytes);
+  final entries = await reader.readEntries();
+  final paths = await reader.safeEntryPaths();
+  _checkExtractLimits(entries, maxEntries, maxTotalUncompressedBytes);
 
   final items = <({ZipEntry entry, String rel, bool isDir})>[
-    for (final entry in reader.entries)
+    for (final entry in entries)
       (
         entry: entry,
         rel: _entryBaseRel(paths[entry]!),
@@ -245,16 +246,16 @@ Future<void> _ensureExtractBase(FileSystem fileSystem, Path base) async {
 }
 
 void _checkExtractLimits(
-  ZipReader reader,
+  List<ZipEntry> entries,
   int? maxEntries,
   int? maxTotalBytes,
 ) {
-  if (maxEntries != null && reader.entries.length > maxEntries) {
+  if (maxEntries != null && entries.length > maxEntries) {
     throw ZipException('ZIP archive has too many entries');
   }
   if (maxTotalBytes != null) {
     var total = 0;
-    for (final entry in reader.entries) {
+    for (final entry in entries) {
       final size = entry.uncompressedSize;
       if (size > maxTotalBytes - total) {
         throw ZipException(

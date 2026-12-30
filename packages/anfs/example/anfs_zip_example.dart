@@ -22,7 +22,7 @@ Future<void> main() async {
   // Read it as a streaming ZipReader.
   final reader = await fs.openZipReader(zipPath);
   print('Archive comment: ${reader.comment}');
-  final entry = reader.entry('docs/hello.txt')!;
+  final entry = (await reader.findEntry('docs/hello.txt'))!;
   print('Entry: ${entry.name} (${entry.uncompressedSize} bytes)');
   final source = (await reader.openRead(entry)).buffer();
   print(await source.readString());
@@ -58,7 +58,7 @@ Future<void> main() async {
   final updated = await fs.openZipReader(zipPath);
   print('Updated comment: ${updated.comment}');
   print(
-    'Updated entries: ${updated.entries.map((entry) => entry.name).join(', ')}',
+    'Updated entries: ${(await updated.readEntries()).map((entry) => entry.name).join(', ')}',
   );
   await updated.close();
 }

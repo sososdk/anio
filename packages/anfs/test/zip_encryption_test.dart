@@ -81,7 +81,7 @@ void main() {
     );
     await zcFs.close();
 
-    final fixture = buildMultiDiskZip(
+    final fixture = await buildMultiDiskZip(
       sourceArchive: base64.decode(zipCryptoFixtureBase64),
       partCount: 2,
       splitDataEntries: const <int>{0},

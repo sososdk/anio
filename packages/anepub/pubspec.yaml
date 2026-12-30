@@ -13,7 +13,7 @@ resolution: workspace
 
 dependencies:
   anio: ^3.1.0
-  anzip: ^3.9.0
+  anzip: ^4.0.0
   xml: ^7.2.0
 
 dev_dependencies:

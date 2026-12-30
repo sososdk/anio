@@ -8,6 +8,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' show Random;
 import 'dart:typed_data';
@@ -36,6 +37,7 @@ part 'src/zip/zip_text.dart';
 part 'src/zip/zip_random_access.dart';
 part 'src/zip/zip_format.dart';
 part 'src/zip/zip_directory.dart';
+part 'src/zip/zip_central_directory.dart';
 part 'src/zip/zip_reader.dart';
 part 'src/zip/zip_entry_source.dart';
 part 'src/zip/zip_crypto.dart';

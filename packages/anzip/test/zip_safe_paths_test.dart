@@ -92,7 +92,7 @@ void main() {
       final writer = ZipWriter(sink);
       await build(writer);
       await writer.close();
-      return ZipReader.decodeBytes(sink.bytes());
+      return await ZipReader.openBytes(sink.bytes());
     }
 
     test(
@@ -115,26 +115,23 @@ void main() {
           await w.addBytes('NUL', utf8.encode('nul'));
         });
         try {
-          final paths = reader.safeEntryPaths();
-          expect(paths, hasLength(reader.entries.length));
-          for (final entry in reader.entries) {
+          final paths = await reader.safeEntryPaths();
+          expect(paths, hasLength((await reader.readEntries()).length));
+          for (final entry in (await reader.readEntries())) {
             expect(paths[entry], normalizeZipEntryPath(entry.name));
           }
-          final dirEntries = reader.entries
+          final dirEntries = (await reader.readEntries())
               .where((e) => normalizeZipEntryPath(e.name) == 'd/')
               .toList();
           expect(dirEntries, hasLength(2));
           expect(paths.containsKey(dirEntries[0]), isTrue);
           expect(paths.containsKey(dirEntries[1]), isTrue);
-          expect(
-            () => paths[reader.entries.first] = 'other',
-            throwsUnsupportedError,
-          );
+          final firstEntry = (await reader.readEntries()).first;
+          expect(() => paths[firstEntry] = 'other', throwsUnsupportedError);
         } finally {
           await reader.close();
         }
-        // Metadata-only method remains available after close.
-        expect(() => reader.safeEntryPaths(), returnsNormally);
+        await expectLater(reader.safeEntryPaths(), throwsStateError);
       },
     );
 
@@ -145,7 +142,7 @@ void main() {
       final reader = await readerFor(build);
       try {
         try {
-          reader.safeEntryPaths();
+          await reader.safeEntryPaths();
           fail('Expected path conflict');
         } on ZipException catch (error) {
           if (expectedOffender != null) {
@@ -219,10 +216,15 @@ void main() {
         await w.addBytes('s/x', [1]);
       });
       try {
-        final s = symlinkDir.entries.firstWhere((e) => e.name == 's');
+        final s = (await symlinkDir.readEntries()).firstWhere(
+          (e) => e.name == 's',
+        );
         expect(s.isSymlink, isTrue);
         expect(s.isDirectory, isTrue);
-        expect(() => symlinkDir.safeEntryPaths(), throwsA(isA<ZipException>()));
+        await expectLater(
+          symlinkDir.safeEntryPaths(),
+          throwsA(isA<ZipException>()),
+        );
       } finally {
         await symlinkDir.close();
       }
@@ -242,10 +244,10 @@ void main() {
         final bytes = ZipEncoder().encodeBytes([
           ZipEntryData.bytes(name, const <int>[1]),
         ]);
-        final reader = ZipReader.decodeBytes(bytes);
+        final reader = await ZipReader.openBytes(bytes);
         try {
           try {
-            reader.safeEntryPaths();
+            await reader.safeEntryPaths();
             fail('Expected ZipException for stored name $name');
           } on ZipException catch (error) {
             expect(error.entryName, name);
@@ -257,9 +259,12 @@ void main() {
       final rootDirBytes = ZipEncoder().encodeBytes([
         ZipEntryData.directory('/'),
       ]);
-      final rootReader = ZipReader.decodeBytes(rootDirBytes);
+      final rootReader = await ZipReader.openBytes(rootDirBytes);
       try {
-        expect(() => rootReader.safeEntryPaths(), throwsA(isA<ZipException>()));
+        await expectLater(
+          rootReader.safeEntryPaths(),
+          throwsA(isA<ZipException>()),
+        );
       } finally {
         await rootReader.close();
       }

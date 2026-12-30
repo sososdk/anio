@@ -286,8 +286,8 @@ void main() {
       );
       final corrupted = Uint8List.fromList(valid);
       // Locate descriptor signature after entry data and corrupt an uncompressed size byte.
-      final reader0 = ZipReader.decodeBytes(valid);
-      final e0 = reader0.entries[0];
+      final reader0 = await ZipReader.openBytes(valid);
+      final e0 = (await reader0.readEntries())[0];
       await reader0.close();
       final lh0 = e0.localHeaderOffset;
       final dataOff =

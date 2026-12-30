@@ -138,9 +138,9 @@ Future<Uint8List> _writerStoreArchive(
 }
 
 Future<int> _firstDescriptorOffset(Uint8List archive) async {
-  final reader = ZipReader.decodeBytes(archive);
+  final reader = await ZipReader.openBytes(archive);
   try {
-    final entry = reader.entries.first;
+    final entry = (await reader.readEntries()).first;
     final lh = entry.localHeaderOffset;
     final dataStart = lh + 30 + _u16(archive, lh + 26) + _u16(archive, lh + 28);
     final offset = dataStart + entry.compressedSize;

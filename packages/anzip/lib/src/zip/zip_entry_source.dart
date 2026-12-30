@@ -20,13 +20,16 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
     required this._ciphertextOffset,
     required this._ciphertextSize,
     required this._decryptor,
+    required this._readChunkSize,
+    required this._wholeEntry,
   }) {
     if (_compression == ZipCompression.deflate) {
       _engine = createDefaultCompressionCodec().createInflater();
     }
   }
 
-  static const int _readChunkSize = 16384;
+  final int _readChunkSize;
+  final bool _wholeEntry;
 
   final ZipReader _reader;
   final ZipRandomAccess _input;
@@ -47,6 +50,11 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
   bool _failed = false;
 
   bool get _verifyCrc => _decryptor?.verifyCrc ?? true;
+
+  int _nextReadSize(int remaining) {
+    if (_wholeEntry) return remaining;
+    return remaining < _readChunkSize ? remaining : _readChunkSize;
+  }
 
   @override
   Future<int> read(Buffer sink, int byteCount) {
@@ -89,7 +97,7 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
       return false;
     }
     final remaining = _ciphertextSize - _compressedRead;
-    final size = remaining < _readChunkSize ? remaining : _readChunkSize;
+    final size = _nextReadSize(remaining);
     final bytes = await _readExact(
       _input,
       _ciphertextOffset + _compressedRead,
@@ -171,7 +179,7 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
 
   Future<void> _feedCompressed() async {
     final remaining = _ciphertextSize - _compressedRead;
-    final size = remaining < _readChunkSize ? remaining : _readChunkSize;
+    final size = _nextReadSize(remaining);
     final bytes = await _readExact(
       _input,
       _ciphertextOffset + _compressedRead,
@@ -254,7 +262,7 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
       if (decryptor.hasAuthentication) {
         while (_compressedRead < _ciphertextSize) {
           final remaining = _ciphertextSize - _compressedRead;
-          final size = remaining < _readChunkSize ? remaining : _readChunkSize;
+          final size = _nextReadSize(remaining);
           final bytes = await _readExact(
             _input,
             _ciphertextOffset + _compressedRead,

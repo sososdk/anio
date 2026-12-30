@@ -106,7 +106,7 @@ void main() {
 
   test('rewrites encrypted source entries to plaintext', () async {
     final source = buildSource();
-    final reader = ZipReader.decodeBytes(source);
+    final reader = await ZipReader.openBytes(source);
     final sink = _CollectingSink();
     final rewriter = ZipRewriter(
       reader,
@@ -121,7 +121,7 @@ void main() {
       await reader.close();
     }
 
-    final output = ZipReader.decodeBytes(sink.takeBytes());
+    final output = await ZipReader.openBytes(sink.takeBytes());
     try {
       expect(output.comment, 'source comment');
       for (final name in <String>[
@@ -131,29 +131,29 @@ void main() {
         'dir/',
         'link.txt',
       ]) {
-        final entry = output.entry(name)!;
+        final entry = (await output.findEntry(name))!;
         expect(entry.isEncrypted, isFalse, reason: name);
         expect(_countExtraId(entry.extra, 0x9901), 0, reason: name);
       }
       expect(
-        await output.readBytes(output.entry('plain.txt')!),
+        await output.readBytes((await output.findEntry('plain.txt'))!),
         utf8.encode('plain content'),
       );
       expect(
-        await output.readBytes(output.entry('zipcrypto.bin')!),
+        await output.readBytes((await output.findEntry('zipcrypto.bin'))!),
         utf8.encode('zipcrypto content'),
       );
       expect(
-        await output.readBytes(output.entry('aes.bin')!),
+        await output.readBytes((await output.findEntry('aes.bin'))!),
         utf8.encode('aes content' * 50),
       );
       expect(
-        await output.readBytes(output.entry('link.txt')!),
+        await output.readBytes((await output.findEntry('link.txt'))!),
         utf8.encode('plain.txt'),
       );
-      expect(output.entry('dir/')!.isDirectory, isTrue);
+      expect((await output.findEntry('dir/'))!.isDirectory, isTrue);
       // User extras are preserved while managed extras are stripped.
-      expect(output.entry('aes.bin')!.extra, userExtra);
+      expect((await output.findEntry('aes.bin'))!.extra, userExtra);
     } finally {
       await output.close();
     }
@@ -161,7 +161,7 @@ void main() {
 
   test('re-encrypts copied and newly added entries per call', () async {
     final source = buildSource();
-    final reader = ZipReader.decodeBytes(source);
+    final reader = await ZipReader.openBytes(source);
     final sink = _CollectingSink();
     const target = ZipEncryptionOptions(
       password: 'new-secret',
@@ -201,10 +201,10 @@ void main() {
       await reader.close();
     }
 
-    final output = ZipReader.decodeBytes(sink.takeBytes());
+    final output = await ZipReader.openBytes(sink.takeBytes());
     try {
       for (final name in <String>['zipcrypto.bin', 'aes.bin', 'link.txt']) {
-        final entry = output.entry(name)!;
+        final entry = (await output.findEntry(name))!;
         expect(entry.isEncrypted, isTrue, reason: name);
         expect(entry.compressionMethod, 99, reason: name);
         expect(entry.flags & 0x0001, 0x0001, reason: name);
@@ -218,58 +218,61 @@ void main() {
       }
       expect(
         await output.readBytes(
-          output.entry('zipcrypto.bin')!,
+          (await output.findEntry('zipcrypto.bin'))!,
           password: 'new-secret',
         ),
         utf8.encode('zipcrypto content'),
       );
       expect(
         await output.readBytes(
-          output.entry('aes.bin')!,
+          (await output.findEntry('aes.bin'))!,
           password: 'new-secret',
         ),
         utf8.encode('aes content' * 50),
       );
       await expectLater(
-        output.readBytes(output.entry('aes.bin')!, password: 'old-secret'),
+        output.readBytes(
+          (await output.findEntry('aes.bin'))!,
+          password: 'old-secret',
+        ),
         throwsA(isA<ZipException>()),
       );
       expect(
         await output.readBytes(
-          output.entry('added-aes.txt')!,
+          (await output.findEntry('added-aes.txt'))!,
           password: 'new-secret',
         ),
         utf8.encode('added aes'),
       );
       expect(
-        await output.readBytes(output.entry('added-plain.txt')!),
+        await output.readBytes((await output.findEntry('added-plain.txt'))!),
         utf8.encode('added plain'),
       );
       expect(
         await output.readBytes(
-          output.entry('added-source.bin')!,
+          (await output.findEntry('added-source.bin'))!,
           password: 'new-secret',
         ),
         utf8.encode('added source content' * 100),
       );
       expect(
         await output.readBytes(
-          output.entry('added-zip.txt')!,
+          (await output.findEntry('added-zip.txt'))!,
           password: 'zip-new',
         ),
         utf8.encode('added zip'),
       );
       expect(
         await output.readBytes(
-          output.entry('added-link.txt')!,
+          (await output.findEntry('added-link.txt'))!,
           password: 'new-secret',
         ),
         utf8.encode('added-plain.txt'),
       );
-      expect(output.entry('added-link.txt')!.isSymlink, isTrue);
-      expect(output.entry('dir/')!.isEncrypted, isFalse);
-      expect(output.entry('newdir/')!.isEncrypted, isFalse);
-      expect(output.entry('newdir/')!.isDirectory, isTrue);
+      expect((await output.findEntry('added-link.txt'))!.isSymlink, isTrue);
+      expect((await output.findEntry('dir/'))!.isEncrypted, isFalse);
+      expect((await output.findEntry('newdir/'))!.isEncrypted, isFalse);
+      expect((await output.findEntry('newdir/'))!.isDirectory, isTrue);
     } finally {
       await output.close();
     }
@@ -277,32 +280,35 @@ void main() {
 
   test('handles per-entry mixed copyEntry encryption', () async {
     final source = buildSource();
-    final reader = ZipReader.decodeBytes(source);
+    final reader = await ZipReader.openBytes(source);
     final sink = _CollectingSink();
     final rewriter = ZipRewriter(reader, sink, sourcePassword: 'old-secret');
     const target = ZipEncryptionOptions(password: 'mixed-secret');
     try {
-      await rewriter.copyEntry(reader.entry('aes.bin')!, encryption: target);
-      await rewriter.copyEntry(reader.entry('zipcrypto.bin')!);
+      await rewriter.copyEntry(
+        (await reader.findEntry('aes.bin'))!,
+        encryption: target,
+      );
+      await rewriter.copyEntry((await reader.findEntry('zipcrypto.bin'))!);
       await rewriter.addBytes('public.txt', utf8.encode('public'));
       await rewriter.close();
     } finally {
       await reader.close();
     }
-    final output = ZipReader.decodeBytes(sink.takeBytes());
+    final output = await ZipReader.openBytes(sink.takeBytes());
     try {
-      expect(output.entry('aes.bin')!.isEncrypted, isTrue);
-      expect(output.entry('zipcrypto.bin')!.isEncrypted, isFalse);
-      expect(output.entry('public.txt')!.isEncrypted, isFalse);
+      expect((await output.findEntry('aes.bin'))!.isEncrypted, isTrue);
+      expect((await output.findEntry('zipcrypto.bin'))!.isEncrypted, isFalse);
+      expect((await output.findEntry('public.txt'))!.isEncrypted, isFalse);
       expect(
         await output.readBytes(
-          output.entry('aes.bin')!,
+          (await output.findEntry('aes.bin'))!,
           password: 'mixed-secret',
         ),
         utf8.encode('aes content' * 50),
       );
       expect(
-        await output.readBytes(output.entry('zipcrypto.bin')!),
+        await output.readBytes((await output.findEntry('zipcrypto.bin'))!),
         utf8.encode('zipcrypto content'),
       );
     } finally {
@@ -312,13 +318,13 @@ void main() {
 
   test('rejects missing or wrong source passwords', () async {
     final source = buildSource();
-    final missingReader = ZipReader.decodeBytes(source);
+    final missingReader = await ZipReader.openBytes(source);
     final missingRewriter = ZipRewriter(missingReader, _CollectingSink());
     await expectLater(missingRewriter.copyAll(), throwsA(isA<ZipException>()));
     await missingRewriter.close();
     await missingReader.close();
 
-    final wrongReader = ZipReader.decodeBytes(source);
+    final wrongReader = await ZipReader.openBytes(source);
     final wrongRewriter = ZipRewriter(
       wrongReader,
       _CollectingSink(),
@@ -337,7 +343,7 @@ void main() {
         encryption: const ZipEncryptionOptions(password: 'old-secret'),
       ),
     ]);
-    final reader = ZipReader.decodeBytes(source);
+    final reader = await ZipReader.openBytes(source);
     final sink = _CollectingSink();
     final rewriter = ZipRewriter(
       reader,
@@ -353,10 +359,10 @@ void main() {
     } finally {
       await reader.close();
     }
-    final output = ZipReader.decodeBytes(sink.takeBytes());
+    final output = await ZipReader.openBytes(sink.takeBytes());
     try {
       expect(output.isZip64, isTrue);
-      final entry = output.entry('source.bin')!;
+      final entry = (await output.findEntry('source.bin'))!;
       expect(entry.isZip64, isTrue);
       expect(entry.isEncrypted, isTrue);
       expect(entry.compressionMethod, 99);
@@ -373,12 +379,14 @@ void main() {
     'propagates late source authentication failure through writer state',
     () async {
       // This fixture's verifier matches wrong-1013 but HMAC is for aes-password.
-      final reader = ZipReader.decodeBytes(_decode(winZipAesFixtureBase64));
+      final reader = await ZipReader.openBytes(_decode(winZipAesFixtureBase64));
       final sink = _CollectingSink();
       final rewriter = ZipRewriter(reader, sink, sourcePassword: 'wrong-1013');
       try {
         await expectLater(
-          rewriter.copyEntry(reader.entry('aes_verifier_collision.txt')!),
+          rewriter.copyEntry(
+            (await reader.findEntry('aes_verifier_collision.txt'))!,
+          ),
           throwsA(
             isA<ZipException>().having(
               (e) => e.message,

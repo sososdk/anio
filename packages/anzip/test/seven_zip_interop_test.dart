@@ -134,14 +134,20 @@ void main() {
   );
 
   test('random-access ZipReader also reads the 7-Zip archive', () async {
-    final reader = ZipReader.decodeBytes(_sevenZipStream);
+    final reader = await ZipReader.openBytes(_sevenZipStream);
     try {
-      expect(reader.entries.map((e) => e.name), <String>[
+      expect((await reader.readEntries()).map((e) => e.name), <String>[
         'data.bin',
         'hello.txt',
       ]);
-      expect(await reader.readBytes(reader.entry('data.bin')!), _dataBin);
-      expect(await reader.readBytes(reader.entry('hello.txt')!), _helloTxt);
+      expect(
+        await reader.readBytes((await reader.findEntry('data.bin'))!),
+        _dataBin,
+      );
+      expect(
+        await reader.readBytes((await reader.findEntry('hello.txt'))!),
+        _helloTxt,
+      );
     } finally {
       await reader.close();
     }

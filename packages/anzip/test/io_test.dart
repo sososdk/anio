@@ -99,17 +99,17 @@ void main() {
       ]);
       final reader = await openZipReader(file.path);
       expect(reader.comment, 'io test');
-      expect(reader.entries.map((e) => e.name), [
+      expect((await reader.readEntries()).map((e) => e.name), [
         'a.txt',
         'stored.bin',
         'empty/',
       ]);
       expect(
-        await reader.readBytes(reader.entry('a.txt')!),
+        await reader.readBytes((await reader.findEntry('a.txt'))!),
         utf8.encode('alpha'),
       );
       expect(
-        await reader.readBytes(reader.entry('stored.bin')!),
+        await reader.readBytes((await reader.findEntry('stored.bin'))!),
         List<int>.generate(500, (i) => i & 0xFF),
       );
       await reader.close();
@@ -125,7 +125,7 @@ void main() {
       final zip64Reader = await openZipReader(zip64File.path);
       expect(zip64Reader.isZip64, isTrue);
       expect(
-        await zip64Reader.readBytes(zip64Reader.entry('z.txt')!),
+        await zip64Reader.readBytes((await zip64Reader.findEntry('z.txt'))!),
         utf8.encode('zip64 data'),
       );
       await zip64Reader.close();
@@ -134,7 +134,7 @@ void main() {
     test('reads an empty archive', () async {
       final file = await writeZip('empty.zip', const <ZipEntryData>[]);
       final reader = await openZipReader(file.path);
-      expect(reader.entries, isEmpty);
+      expect((await reader.readEntries()), isEmpty);
       await reader.close();
     });
 
@@ -148,7 +148,7 @@ void main() {
 
   group('openZipReaderParts', () {
     test('reads split files and closes all handles on close', () async {
-      final fixture = buildMultiDiskZip(
+      final fixture = await buildMultiDiskZip(
         entries: [
           ZipEntryData.bytes(
             'a.txt',
@@ -170,11 +170,11 @@ void main() {
       }
       final reader = await openZipReaderParts(paths);
       expect(
-        await reader.readBytes(reader.entry('a.txt')!),
+        await reader.readBytes((await reader.findEntry('a.txt'))!),
         utf8.encode('part a'),
       );
       expect(
-        await reader.readBytes(reader.entry('b.txt')!),
+        await reader.readBytes((await reader.findEntry('b.txt'))!),
         utf8.encode('part b content'),
       );
       await reader.close();

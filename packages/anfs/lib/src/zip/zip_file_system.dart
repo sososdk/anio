@@ -95,9 +95,9 @@ String? _normalizeEntryName(String name) {
   return normalized;
 }
 
-_ZipNode _buildZipTree(ZipReader reader) {
+Future<_ZipNode> _buildZipTree(ZipReader reader) async {
   final root = _ZipNode.directory('/', '');
-  for (final entry in reader.entries) {
+  for (final entry in await reader.readEntries()) {
     final normalized = _normalizeEntryName(entry.name);
     if (normalized == null) {
       if (entry.isDirectory) continue;
@@ -173,7 +173,7 @@ void _insertZipFile(_ZipNode root, List<String> segments, ZipEntry entry) {
     if (existing.isDirectory) {
       throw ZipException('ZIP entry conflicts with directory: $path');
     }
-    // Duplicate file entries keep the first entry, matching ZipReader.entry.
+    // Duplicate file entries keep the first entry, matching ZipReader.findEntry.
     return;
   }
   node.children![name] = _ZipNode.file(path, name, entry);

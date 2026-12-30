@@ -16,43 +16,140 @@ Future<Uint8List> _readExact(
   return data;
 }
 
+Future<({int absoluteOffset, _Eocd eocd})> _readEndOfCentralDirectory(
+  ZipRandomAccess input,
+  int archiveLength,
+) async {
+  if (archiveLength < 22) {
+    throw ZipException('End of central directory not found');
+  }
+  final lastStart = archiveLength - 22;
+  final last = await _readExact(input, lastStart, 22);
+  if (_readUint32(last, 0) == _signatureEndOfCentralDirectory) {
+    final commentLength = _readUint16(last, 20);
+    if (commentLength == 0) {
+      return (absoluteOffset: lastStart, eocd: _parseEocd(last, 0));
+    }
+  }
+  final minimumStart = archiveLength - 22 - _maxUint16 > 0
+      ? archiveLength - 22 - _maxUint16
+      : 0;
+  var buffer = last;
+  var bufferStart = lastStart;
+  var step = 512;
+  while (bufferStart > minimumStart) {
+    final readStart = bufferStart - step < minimumStart
+        ? minimumStart
+        : bufferStart - step;
+    final prefix = await _readExact(input, readStart, bufferStart - readStart);
+    final combined = Uint8List(prefix.length + buffer.length)
+      ..setRange(0, prefix.length, prefix)
+      ..setRange(prefix.length, prefix.length + buffer.length, buffer);
+    buffer = combined;
+    bufferStart = readStart;
+    final found = _findEndOfCentralDirectoryInBuffer(
+      buffer,
+      bufferStart,
+      archiveLength,
+      minimumStart,
+    );
+    if (found != null) return found;
+    step *= 2;
+  }
+  throw ZipException('End of central directory not found');
+}
+
+({int absoluteOffset, _Eocd eocd})? _findEndOfCentralDirectoryInBuffer(
+  Uint8List buffer,
+  int bufferStart,
+  int archiveLength,
+  int minimumStart,
+) {
+  for (var index = buffer.length - 22; index >= 0; index--) {
+    if (_readUint32(buffer, index) != _signatureEndOfCentralDirectory) continue;
+    final commentLength = _readUint16(buffer, index + 20);
+    final absoluteOffset = bufferStart + index;
+    if (absoluteOffset < minimumStart) continue;
+    if (absoluteOffset + 22 + commentLength != archiveLength) continue;
+    return (absoluteOffset: absoluteOffset, eocd: _parseEocd(buffer, index));
+  }
+  return null;
+}
+
 /// Reads a single-disk or multi-disk ZIP archive from random-access inputs.
 ///
-/// [open] and [decodeBytes] parse single-disk archives. For multi-disk archives
+/// [open] and [openBytes] parse single-disk archives. For multi-disk archives
 /// use [openParts], passing one [ZipRandomAccess] per disk in disk-number order.
 /// The reader owns its input or parts and closes them when [close] is called or
 /// when parsing fails.
 final class ZipReader with CloseGuard {
   ZipReader._({
-    required this._input,
-    required this._ownerToken,
-    required this._entries,
-    required this._comment,
-    required this._isZip64,
-    required this._archiveLength,
-  }) {
-    for (final entry in _entries) {
-      _entryByName.putIfAbsent(entry.name, () => entry);
-    }
+    required ZipRandomAccess input,
+    required Object ownerToken,
+    required ZipReaderOptions options,
+    required int entryCount,
+    required int centralDirectoryOffset,
+    required int centralDirectorySize,
+    required List<int>? partStarts,
+    required List<int>? partLengths,
+    required String? comment,
+    required bool isZip64,
+    required int archiveLength,
+  }) : _input = input,
+       _ownerToken = ownerToken,
+       _options = options,
+       _entryCount = entryCount,
+       // ignore: prefer_initializing_formals
+       _comment = comment,
+       // ignore: prefer_initializing_formals
+       _isZip64 = isZip64,
+       // ignore: prefer_initializing_formals
+       _archiveLength = archiveLength {
+    _cursor = _CentralDirectoryCursor(
+      input: input,
+      directoryOffset: centralDirectoryOffset,
+      directorySize: centralDirectorySize,
+      entryCount: entryCount,
+      ownerToken: ownerToken,
+      options: options,
+      partStarts: partStarts,
+      partLengths: partLengths,
+    );
   }
 
   final ZipRandomAccess _input;
   final Object _ownerToken;
-  final List<ZipEntry> _entries;
-  final Map<String, ZipEntry> _entryByName = <String, ZipEntry>{};
+  final ZipReaderOptions _options;
+  final int _entryCount;
+  late final _CentralDirectoryCursor _cursor;
   final String? _comment;
   final bool _isZip64;
   final int _archiveLength;
+  final List<ZipEntry> _parsedEntries = <ZipEntry>[];
+  final Map<String, ZipEntry> _entryByName = <String, ZipEntry>{};
 
-  /// Opens and parses a single-disk ZIP archive stored in [input].
+  /// Opens a single-disk ZIP archive stored in [input].
   ///
-  /// Multi-disk archives are rejected; use [openParts] for them. On success the
-  /// returned reader owns [input]. On failure, [input] is closed before the
-  /// error is rethrown.
-  static Future<ZipReader> open(ZipRandomAccess input) =>
-      _openRandomAccess(input);
+  /// Only the end-of-central-directory records are read here; central
+  /// directory records are loaded on demand through bounded windows.
+  /// Multi-disk archives are rejected; use [openParts] for them. On success
+  /// the returned reader owns [input]. On failure, [input] is closed before
+  /// the error is rethrown.
+  static Future<ZipReader> open(
+    ZipRandomAccess input, {
+    ZipReaderOptions options = const ZipReaderOptions(),
+  }) => _openRandomAccess(input, options: options);
 
-  /// Opens and parses a multi-disk ZIP archive from ordered [parts].
+  /// Opens a single-disk ZIP archive from in-memory [bytes].
+  ///
+  /// The reader retains [bytes] without copying; callers must not modify the
+  /// buffer while the reader is in use.
+  static Future<ZipReader> openBytes(
+    Uint8List bytes, {
+    ZipReaderOptions options = const ZipReaderOptions(),
+  }) => open(ZipRandomAccess.fromBytes(bytes), options: options);
+
+  /// Opens a multi-disk ZIP archive from ordered [parts].
   ///
   /// [parts] must be ordered by disk number, starting with disk 0; the last
   /// part is normally the `.zip` file containing the end of central directory.
@@ -64,13 +161,17 @@ final class ZipReader with CloseGuard {
   /// This reader is read-only. Split-archive writing and in-place multi-disk
   /// updates are not supported. For multi-disk readers, [ZipEntry.localHeaderOffset] is an offset in the concatenated
   /// logical byte stream of all parts.
-  static Future<ZipReader> openParts(List<ZipRandomAccess> parts) async {
+  static Future<ZipReader> openParts(
+    List<ZipRandomAccess> parts, {
+    ZipReaderOptions options = const ZipReaderOptions(),
+  }) async {
     if (parts.isEmpty) {
       throw ArgumentError.value(parts, 'parts', 'must not be empty');
     }
     final composite = await _MultiPartZipRandomAccess.create(parts);
     return _openRandomAccess(
       composite,
+      options: options,
       partStarts: composite.partStarts,
       partLengths: composite.partLengths,
     );
@@ -78,27 +179,24 @@ final class ZipReader with CloseGuard {
 
   static Future<ZipReader> _openRandomAccess(
     ZipRandomAccess input, {
+    required ZipReaderOptions options,
     List<int>? partStarts,
     List<int>? partLengths,
   }) async {
     final ownerToken = Object();
     final isMultiPart = partStarts != null;
     try {
+      options._validate();
       final archiveLength = await input.length();
       if (archiveLength < 22) {
         throw ZipException('End of central directory not found');
       }
-      final tailLength = archiveLength < 22 + _maxUint16
-          ? archiveLength
-          : 22 + _maxUint16;
-      final tailStart = archiveLength - tailLength;
-      final tail = await _readExact(input, tailStart, tailLength);
-      final eocdIndex = _findEndOfCentralDirectory(tail);
-      if (eocdIndex < 0) {
-        throw ZipException('End of central directory not found');
-      }
-      final eocdAbsolute = tailStart + eocdIndex;
-      final eocd = _parseEocd(tail, eocdIndex);
+      final eocdLocation = await _readEndOfCentralDirectory(
+        input,
+        archiveLength,
+      );
+      final eocdAbsolute = eocdLocation.absoluteOffset;
+      final eocd = eocdLocation.eocd;
       var isZip64 = false;
       var entryCount = eocd.totalEntries;
       var centralDirectoryDisk = eocd.centralDirectoryDisk;
@@ -262,24 +360,24 @@ final class ZipReader with CloseGuard {
               centralDirectoryLimit) {
         throw ZipException('Central directory is outside the archive');
       }
-      final centralData = centralDirectorySize == 0
-          ? Uint8List(0)
-          : await _readExact(
-              input,
-              centralDirectoryOffset,
-              centralDirectorySize,
-            );
-      final entries = _parseCentralDirectoryEntries(
-        data: centralData,
-        entryCount: entryCount,
-        owner: ownerToken,
-        partStarts: isMultiPart ? partStarts : null,
-        partLengths: isMultiPart ? partLengths : null,
-      );
+      if (entryCount < 0) {
+        throw ZipException('Invalid entry count');
+      }
+      if (entryCount > centralDirectorySize ~/ 46) {
+        throw ZipException('Central directory entry count exceeds its size');
+      }
+      if (entryCount == 0 && centralDirectorySize != 0) {
+        throw ZipException('Unexpected trailing data in central directory');
+      }
       return ZipReader._(
         input: input,
         ownerToken: ownerToken,
-        entries: entries,
+        options: options,
+        entryCount: entryCount,
+        centralDirectoryOffset: centralDirectoryOffset,
+        centralDirectorySize: centralDirectorySize,
+        partStarts: isMultiPart ? partStarts : null,
+        partLengths: isMultiPart ? partLengths : null,
         comment: _decodeArchiveComment(eocd.comment),
         isZip64: isZip64,
         archiveLength: archiveLength,
@@ -294,93 +392,8 @@ final class ZipReader with CloseGuard {
     }
   }
 
-  /// Parses a single-disk ZIP archive from an in-memory [bytes] buffer
-  /// synchronously. Multi-disk archives are rejected; use [openParts].
-  ///
-  /// The reader retains [bytes] without copying; callers must not modify the
-  /// buffer while the reader is in use.
-  static ZipReader decodeBytes(Uint8List bytes) {
-    final ownerToken = Object();
-    final archiveLength = bytes.length;
-    if (archiveLength < 22) {
-      throw ZipException('End of central directory not found');
-    }
-    final eocdIndex = _findEndOfCentralDirectory(bytes);
-    if (eocdIndex < 0) {
-      throw ZipException('End of central directory not found');
-    }
-    final eocd = _parseEocd(bytes, eocdIndex);
-    var isZip64 = false;
-    var entryCount = eocd.totalEntries;
-    var centralDirectoryOffset = eocd.centralDirectoryOffset;
-    var centralDirectorySize = eocd.centralDirectorySize;
-    var centralDirectoryLimit = eocdIndex;
-    if (eocd.needsZip64) {
-      isZip64 = true;
-      final locatorOffset = eocdIndex - 20;
-      if (locatorOffset < 0) {
-        throw ZipException('Missing ZIP64 end of central directory locator');
-      }
-      final locatorInfo = _parseZip64Locator(bytes, locatorOffset);
-      final zip64Offset = locatorInfo.zip64Offset;
-      if (zip64Offset < 0 || zip64Offset + 56 > locatorOffset) {
-        throw ZipException('Invalid ZIP64 end of central directory offset');
-      }
-      final zip64Data = Uint8List.sublistView(
-        bytes,
-        zip64Offset,
-        zip64Offset + 56,
-      );
-      final zip64 = _parseZip64Eocd(zip64Data);
-      final recordSize = _readUint64(zip64Data, 4);
-      if (zip64Offset + 12 + recordSize > locatorOffset) {
-        throw ZipException(
-          'ZIP64 end of central directory record overlaps its locator',
-        );
-      }
-      entryCount = zip64.totalEntries;
-      centralDirectoryOffset = zip64.centralDirectoryOffset;
-      centralDirectorySize = zip64.centralDirectorySize;
-      centralDirectoryLimit = zip64Offset;
-    } else {
-      if (eocd.diskNumber != 0 ||
-          eocd.centralDirectoryDisk != 0 ||
-          eocd.entriesOnDisk != eocd.totalEntries) {
-        throw ZipException('Multi-disk ZIP archives are not supported');
-      }
-    }
-    if (centralDirectoryOffset < 0 ||
-        centralDirectorySize < 0 ||
-        centralDirectoryOffset + centralDirectorySize > centralDirectoryLimit) {
-      throw ZipException('Central directory is outside the archive');
-    }
-    final centralData = centralDirectorySize == 0
-        ? Uint8List(0)
-        : Uint8List.sublistView(
-            bytes,
-            centralDirectoryOffset,
-            centralDirectoryOffset + centralDirectorySize,
-          );
-    final entries = _parseCentralDirectoryEntries(
-      data: centralData,
-      entryCount: entryCount,
-      owner: ownerToken,
-    );
-    return ZipReader._(
-      input: ZipRandomAccess.fromBytes(bytes),
-      ownerToken: ownerToken,
-      entries: entries,
-      comment: _decodeArchiveComment(eocd.comment),
-      isZip64: isZip64,
-      archiveLength: archiveLength,
-    );
-  }
-
-  /// The entries in central-directory order.
-  ///
-  /// Duplicate names are preserved; use [entry] to find the first entry with a
-  /// given name.
-  List<ZipEntry> get entries => _entries;
+  /// Total number of entries declared by the end-of-central-directory record.
+  int get entryCount => _entryCount;
 
   /// The archive comment, or `null` when the archive has no comment.
   ///
@@ -401,8 +414,52 @@ final class ZipReader with CloseGuard {
     }
   }
 
-  /// Returns the first entry named [name], or `null` when absent.
-  ZipEntry? entry(String name) => _entryByName[name];
+  Future<void> _ensureEntriesParsed(int targetCount) async {
+    while (_parsedEntries.length < targetCount) {
+      final entry = await _cursor.nextEntry();
+      if (entry == null) {
+        throw ZipException('Central directory ended unexpectedly');
+      }
+      _parsedEntries.add(entry);
+      _entryByName.putIfAbsent(entry.name, () => entry);
+    }
+  }
+
+  /// Reads central-directory entries in order, loading only the windows needed.
+  ///
+  /// [startIndex] is zero-based; negative values throw [RangeError].
+  /// [count] limits the number of returned entries; `null` reads through the
+  /// end. Duplicate names are preserved.
+  Future<List<ZipEntry>> readEntries({int startIndex = 0, int? count}) async {
+    checkOpen();
+    if (startIndex < 0) {
+      throw RangeError.value(startIndex, 'startIndex', 'must not be negative');
+    }
+    if (count != null && count < 0) {
+      throw RangeError.value(count, 'count', 'must not be negative');
+    }
+    if (startIndex >= _entryCount || count == 0) {
+      return const <ZipEntry>[];
+    }
+    final end = count == null
+        ? _entryCount
+        : (startIndex + count < _entryCount ? startIndex + count : _entryCount);
+    await _ensureEntriesParsed(end);
+    return List<ZipEntry>.unmodifiable(_parsedEntries.sublist(startIndex, end));
+  }
+
+  /// Returns the first entry named [name], scanning windows on demand.
+  Future<ZipEntry?> findEntry(String name) async {
+    checkOpen();
+    final cached = _entryByName[name];
+    if (cached != null) return cached;
+    while (_parsedEntries.length < _entryCount) {
+      await _ensureEntriesParsed(_parsedEntries.length + 1);
+      final found = _entryByName[name];
+      if (found != null) return found;
+    }
+    return null;
+  }
 
   /// Validates and returns each entry mapped to its safe, normalized path.
   ///
@@ -419,11 +476,14 @@ final class ZipReader with CloseGuard {
   /// allowed and each entry key remains in the returned map). Symbolic links
   /// are treated as non-directory entries. Path comparisons are case-sensitive
   /// and are not Unicode-normalized; Windows reserved device names and symlink
-  /// target strings are not checked. This method only reads parsed metadata and
-  /// does not modify `name`, `entries`, or reading behavior.
+  /// target strings are not checked. This method reads all central-directory
+  /// entries (using the configured windows) and does not modify reading state.
   ///
   /// Throws [ZipException] on unsafe names or conflicts.
-  Map<ZipEntry, String> safeEntryPaths() {
+  Future<Map<ZipEntry, String>> safeEntryPaths() async {
+    checkOpen();
+    await _ensureEntriesParsed(_entryCount);
+    final entries = List<ZipEntry>.of(_parsedEntries);
     final result = <ZipEntry, String>{};
     final dirByBase = <String, ZipEntry>{};
     final nonDirByBase = <String, ZipEntry>{};
@@ -445,7 +505,7 @@ final class ZipReader with CloseGuard {
           entryName: offending.name,
         );
 
-    for (final entry in _entries) {
+    for (final entry in entries) {
       final normalized = normalizeZipEntryPath(entry.name);
       final isDir = entry.isDirectory && !entry.isSymlink;
       final base = normalized.endsWith('/')
@@ -504,9 +564,26 @@ final class ZipReader with CloseGuard {
   ///
   /// Throws [ZipException] for missing or invalid passwords, unsupported
   /// encryption/compression methods, directories, or invalid headers.
-  Future<ZipEntrySource> openRead(ZipEntry entry, {String? password}) async {
+  ///
+  /// [options] controls the read chunk size and whether small entries are read
+  /// in one range.
+  Future<ZipEntrySource> openRead(
+    ZipEntry entry, {
+    String? password,
+    ZipEntryReadOptions options = const ZipEntryReadOptions(),
+  }) async {
     checkOpen();
     _checkEntryOwner(entry);
+    options._validate();
+    final readChunkSize = options.chunkSize ?? _options.readChunkSize;
+    final threshold =
+        options.wholeEntryReadThreshold ?? _options.wholeEntryReadThreshold;
+    final wholeEntry = switch (options.mode) {
+      ZipEntryReadMode.whole => true,
+      ZipEntryReadMode.chunked => false,
+      ZipEntryReadMode.auto =>
+        threshold > 0 && entry.compressedSize <= threshold,
+    };
     if (entry.isDirectory) {
       throw ZipException(
         'Cannot read a directory entry',
@@ -684,6 +761,8 @@ final class ZipReader with CloseGuard {
         ciphertextOffset: dataOffset,
         ciphertextSize: ciphertextSize,
         decryptor: null,
+        readChunkSize: readChunkSize,
+        wholeEntry: wholeEntry,
       );
     }
 
@@ -757,6 +836,8 @@ final class ZipReader with CloseGuard {
         ciphertextOffset: ciphertextOffset,
         ciphertextSize: ciphertextSize,
         decryptor: activeDecryptor,
+        readChunkSize: readChunkSize,
+        wholeEntry: wholeEntry,
       );
     } finally {
       decryptor?.dispose();
@@ -767,9 +848,16 @@ final class ZipReader with CloseGuard {
   /// Reads and verifies all bytes of [entry].
   ///
   /// Pass [password] for encrypted entries. This allocates the full
-  /// uncompressed entry in memory. Prefer [openRead] for large entries.
-  Future<Uint8List> readBytes(ZipEntry entry, {String? password}) async {
-    final source = await openRead(entry, password: password);
+  /// uncompressed entry in memory. Small entries use one compressed-data range
+  /// according to [options] / [ZipReaderOptions.wholeEntryReadThreshold].
+  Future<Uint8List> readBytes(
+    ZipEntry entry, {
+    String? password,
+    ZipEntryReadOptions options = const ZipEntryReadOptions(
+      mode: ZipEntryReadMode.auto,
+    ),
+  }) async {
+    final source = await openRead(entry, password: password, options: options);
     try {
       final buffer = Buffer();
       while (true) {
@@ -781,6 +869,40 @@ final class ZipReader with CloseGuard {
     } finally {
       await source.close();
     }
+  }
+
+  /// Finds [name] and opens a streaming source for it.
+  ///
+  /// Throws [ZipException] when the entry does not exist.
+  Future<ZipEntrySource> openReadByName(
+    String name, {
+    String? password,
+    ZipEntryReadOptions options = const ZipEntryReadOptions(),
+  }) async {
+    checkOpen();
+    final entry = await findEntry(name);
+    if (entry == null) {
+      throw ZipException('Entry not found: $name', entryName: name);
+    }
+    return openRead(entry, password: password, options: options);
+  }
+
+  /// Finds [name] and reads all of its bytes.
+  ///
+  /// Throws [ZipException] when the entry does not exist.
+  Future<Uint8List> readBytesByName(
+    String name, {
+    String? password,
+    ZipEntryReadOptions options = const ZipEntryReadOptions(
+      mode: ZipEntryReadMode.auto,
+    ),
+  }) async {
+    checkOpen();
+    final entry = await findEntry(name);
+    if (entry == null) {
+      throw ZipException('Entry not found: $name', entryName: name);
+    }
+    return readBytes(entry, password: password, options: options);
   }
 
   /// Closes this reader and its underlying random-access input.

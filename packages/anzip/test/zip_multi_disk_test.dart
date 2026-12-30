@@ -109,7 +109,7 @@ void main() {
   test(
     'reads entries crossing part boundaries and preserves comments',
     () async {
-      final fixture = buildMultiDiskZip(
+      final fixture = await buildMultiDiskZip(
         entries: sampleEntries(),
         partCount: 2,
         splitDataEntries: const <int>{0, 1},
@@ -119,22 +119,25 @@ void main() {
       final reader = await ZipReader.openParts(_inputs(fixture.parts));
       try {
         expect(reader.comment, 'split archive comment');
-        _expectDataCrossesParts(fixture, reader.entry('store.bin')!);
-        expect(reader.entries.map((e) => e.name), [
+        _expectDataCrossesParts(
+          fixture,
+          (await reader.findEntry('store.bin'))!,
+        );
+        expect((await reader.readEntries()).map((e) => e.name), [
           'store.bin',
           'deflate.bin',
           'tail.txt',
         ]);
         expect(
-          await reader.readBytes(reader.entry('store.bin')!),
+          await reader.readBytes((await reader.findEntry('store.bin'))!),
           List<int>.generate(4000, (i) => (i * 7) & 0xFF),
         );
         expect(
-          await reader.readBytes(reader.entry('deflate.bin')!),
+          await reader.readBytes((await reader.findEntry('deflate.bin'))!),
           utf8.encode('deflate payload ' * 300),
         );
         expect(
-          await reader.readBytes(reader.entry('tail.txt')!),
+          await reader.readBytes((await reader.findEntry('tail.txt'))!),
           utf8.encode('tail content'),
         );
       } finally {
@@ -144,7 +147,7 @@ void main() {
   );
 
   test('reads central directory across parts with spanning marker', () async {
-    final fixture = buildMultiDiskZip(
+    final fixture = await buildMultiDiskZip(
       entries: sampleEntries(),
       partCount: 3,
       spanningMarker: true,
@@ -160,8 +163,8 @@ void main() {
     final reader = await ZipReader.openParts(inputs);
     try {
       expect(reader.comment, 'marker');
-      expect(reader.entries.length, 3);
-      for (final entry in reader.entries) {
+      expect((await reader.readEntries()).length, 3);
+      for (final entry in (await reader.readEntries())) {
         final expected = switch (entry.name) {
           'store.bin' => List<int>.generate(4000, (i) => (i * 7) & 0xFF),
           'deflate.bin' => utf8.encode('deflate payload ' * 300),
@@ -175,7 +178,7 @@ void main() {
   });
 
   test('reads ZIP64 multi-disk fields and disk number extra records', () async {
-    final fixture = buildMultiDiskZip(
+    final fixture = await buildMultiDiskZip(
       entries: sampleEntries(),
       partCount: 3,
       splitDataEntries: const <int>{0},
@@ -189,14 +192,20 @@ void main() {
     try {
       expect(reader.isZip64, isTrue);
       expect(reader.comment, 'zip64 split');
-      expect(reader.entries.every((entry) => entry.isZip64), isTrue);
-      expect(reader.entries.every((entry) => entry.extra.isNotEmpty), isTrue);
       expect(
-        await reader.readBytes(reader.entry('store.bin')!),
+        (await reader.readEntries()).every((entry) => entry.isZip64),
+        isTrue,
+      );
+      expect(
+        (await reader.readEntries()).every((entry) => entry.extra.isNotEmpty),
+        isTrue,
+      );
+      expect(
+        await reader.readBytes((await reader.findEntry('store.bin'))!),
         List<int>.generate(4000, (i) => (i * 7) & 0xFF),
       );
       expect(
-        await reader.readBytes(reader.entry('deflate.bin')!),
+        await reader.readBytes((await reader.findEntry('deflate.bin'))!),
         utf8.encode('deflate payload ' * 300),
       );
     } finally {
@@ -207,7 +216,7 @@ void main() {
   test(
     'supports only disk number ZIP64 extra sentinel without ZIP64 EOCD',
     () async {
-      final fixture = buildMultiDiskZip(
+      final fixture = await buildMultiDiskZip(
         entries: sampleEntries(),
         partCount: 2,
         diskSentinels: true,
@@ -216,9 +225,12 @@ void main() {
       final reader = await ZipReader.openParts(_inputs(fixture.parts));
       try {
         expect(reader.isZip64, isFalse);
-        expect(reader.entries.every((entry) => entry.isZip64), isTrue);
         expect(
-          await reader.readBytes(reader.entry('store.bin')!),
+          (await reader.readEntries()).every((entry) => entry.isZip64),
+          isTrue,
+        );
+        expect(
+          await reader.readBytes((await reader.findEntry('store.bin'))!),
           List<int>.generate(4000, (i) => (i * 7) & 0xFF),
         );
       } finally {
@@ -235,7 +247,7 @@ void main() {
       final data = utf8.encode('descriptor data across parts ' * 200);
       await writer.addSource('streamed.txt', _BytesSource(data));
       await writer.close();
-      final fixture = buildMultiDiskZip(
+      final fixture = await buildMultiDiskZip(
         sourceArchive: sink.takeBytes(),
         partCount: 2,
         splitDataEntries: const <int>{0},
@@ -243,7 +255,10 @@ void main() {
       );
       final reader = await ZipReader.openParts(_inputs(fixture.parts));
       try {
-        expect(await reader.readBytes(reader.entry('streamed.txt')!), data);
+        expect(
+          await reader.readBytes((await reader.findEntry('streamed.txt'))!),
+          data,
+        );
       } finally {
         await reader.close();
       }
@@ -260,7 +275,7 @@ void main() {
         ZipRandomAccess.fromBytes(single),
       ]);
       expect(
-        await reader.readBytes(reader.entry('a.txt')!),
+        await reader.readBytes((await reader.findEntry('a.txt'))!),
         utf8.encode('single'),
       );
       await reader.close();
@@ -272,12 +287,17 @@ void main() {
         ZipRandomAccess.fromBytes(zip64Single),
       ]);
       expect(
-        await zip64SingleReader.readBytes(zip64SingleReader.entry('z.txt')!),
+        await zip64SingleReader.readBytes(
+          (await zip64SingleReader.findEntry('z.txt'))!,
+        ),
         utf8.encode('single zip64'),
       );
       await zip64SingleReader.close();
 
-      final fixture = buildMultiDiskZip(entries: sampleEntries(), partCount: 2);
+      final fixture = await buildMultiDiskZip(
+        entries: sampleEntries(),
+        partCount: 2,
+      );
       await expectLater(
         ZipReader.openParts(const <ZipRandomAccess>[]),
         throwsArgumentError,
@@ -291,15 +311,15 @@ void main() {
       await expectLater(multiSingleInput.length(), throwsStateError);
 
       final concatenated = _concat(fixture.parts);
-      expect(
-        () => ZipReader.decodeBytes(concatenated),
+      await expectLater(
+        ZipReader.openBytes(concatenated),
         throwsA(isA<ZipException>()),
       );
     },
   );
 
   test('rewrites a multi-disk reader into a single-disk archive', () async {
-    final fixture = buildMultiDiskZip(
+    final fixture = await buildMultiDiskZip(
       entries: sampleEntries(),
       partCount: 3,
       chunkCuts: const <int>[1, 4],
@@ -311,21 +331,21 @@ void main() {
     await rewriter.close();
     await reader.close();
 
-    final single = ZipReader.decodeBytes(sink.takeBytes());
-    expect(single.entries.map((e) => e.name), [
+    final single = await ZipReader.openBytes(sink.takeBytes());
+    expect((await single.readEntries()).map((e) => e.name), [
       'store.bin',
       'deflate.bin',
       'tail.txt',
     ]);
     expect(
-      await single.readBytes(single.entry('tail.txt')!),
+      await single.readBytes((await single.findEntry('tail.txt'))!),
       utf8.encode('tail content'),
     );
     await single.close();
   });
 
   test('rejects invalid multi-disk fields and closes all inputs', () async {
-    final base = buildMultiDiskZip(
+    final base = await buildMultiDiskZip(
       entries: sampleEntries(),
       partCount: 3,
       chunkCuts: const <int>[1, 4],
@@ -333,10 +353,19 @@ void main() {
 
     Future<void> expectRejected(List<Uint8List> parts) async {
       final inputs = [for (final part in parts) _TrackingInput(part)];
-      await expectLater(
-        ZipReader.openParts(inputs),
-        throwsA(isA<ZipException>()),
-      );
+      try {
+        final reader = await ZipReader.openParts(inputs);
+        try {
+          await reader.readEntries();
+          fail('Expected ZipException');
+        } on ZipException {
+          // Central-directory validation is lazy.
+        } finally {
+          await reader.close();
+        }
+      } on ZipException {
+        // EOCD-level validation fails during openParts.
+      }
       expect(inputs.every((input) => input.closed), isTrue);
     }
 
@@ -376,7 +405,7 @@ void main() {
     parts = base.parts.reversed.toList();
     await expectRejected(parts);
 
-    final zip64Base = buildMultiDiskZip(
+    final zip64Base = await buildMultiDiskZip(
       entries: sampleEntries(),
       partCount: 3,
       zip64: true,
@@ -408,8 +437,8 @@ void main() {
     await expectRejected(parts);
 
     // Single-input parsers still reject concatenated ZIP64 multi-disk data.
-    expect(
-      () => ZipReader.decodeBytes(_concat(zip64Base.parts)),
+    await expectLater(
+      ZipReader.openBytes(_concat(zip64Base.parts)),
       throwsA(isA<ZipException>()),
     );
     final concatInput = ZipRandomAccess.fromBytes(_concat(zip64Base.parts));
@@ -439,7 +468,7 @@ void main() {
     await expectLater(readerWithCloseError.close(), throwsStateError);
     expect(closeFailureInput.closed, isTrue);
 
-    final fixture = buildMultiDiskZip(
+    final fixture = await buildMultiDiskZip(
       entries: [ZipEntryData.bytes('a.txt', utf8.encode('abc'))],
       partCount: 2,
       splitDataEntries: const <int>{0},

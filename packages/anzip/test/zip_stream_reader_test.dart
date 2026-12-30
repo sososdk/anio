@@ -555,8 +555,8 @@ void main() {
         Uint8List.fromList(List<int>.generate(5000, (i) => i & 0xFF)),
       ),
     ]);
-    final reference = ZipReader.decodeBytes(archive);
-    final entry = reference.entry('deflate.txt')!;
+    final reference = await ZipReader.openBytes(archive);
+    final entry = (await reference.findEntry('deflate.txt'))!;
     final dataOffset = _localDataOffset(archive, entry.localHeaderOffset);
     final truncatedDeflate = Uint8List.sublistView(archive, 0, dataOffset + 2);
     await reference.close();

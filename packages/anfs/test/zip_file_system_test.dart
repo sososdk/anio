@@ -194,15 +194,15 @@ void main() {
     test('openZipReader reads through the host file system', () async {
       final reader = await fs.openZipReader(hostZipPath);
       expect(reader.comment, 'anfs zip');
-      expect(reader.entries.length, 6);
+      expect((await reader.readEntries()).length, 6);
       expect(
-        await reader.readBytes(reader.entry('docs/hello.txt')!),
+        await reader.readBytes((await reader.findEntry('docs/hello.txt'))!),
         utf8.encode('Hello from anfs zip!'),
       );
       await reader.close();
 
       final reader2 = await openZipReader(fs, hostZipPath);
-      expect(reader2.entry('top.txt'), isNotNull);
+      expect((await reader2.findEntry('top.txt')), isNotNull);
       await reader2.close();
     });
 
@@ -540,7 +540,7 @@ void main() {
 
       final reader = await openZipReader(restrictedFs, restrictedPath);
       expect(
-        await reader.readBytes(reader.entry('top.txt')!),
+        await reader.readBytes((await reader.findEntry('top.txt'))!),
         utf8.encode('top level'),
       );
       await reader.close();

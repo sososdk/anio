@@ -148,13 +148,13 @@ void main() {
 
       final bytes = await EpubWriter.writeBook(book);
 
-      final zip = ZipReader.decodeBytes(bytes);
-      expect(zip.entries.first.name, 'mimetype');
-      expect(zip.entries.first.compression, ZipCompression.store);
-      final mimetype = await zip.readBytes(zip.entries.first);
+      final zip = await ZipReader.openBytes(bytes);
+      expect((await zip.readEntries()).first.name, 'mimetype');
+      expect((await zip.readEntries()).first.compression, ZipCompression.store);
+      final mimetype = await zip.readBytes((await zip.readEntries()).first);
       expect(utf8.decode(mimetype), 'application/epub+zip');
       expect(
-        zip.entries.map((e) => e.name),
+        (await zip.readEntries()).map((e) => e.name),
         containsAll([
           'META-INF/container.xml',
           'OEBPS/content.opf',
@@ -167,9 +167,12 @@ void main() {
           'OEBPS/images/cover.png',
         ]),
       );
-      expect(zip.entries.any((e) => e.name.endsWith('.ncx')), isFalse);
+      expect(
+        (await zip.readEntries()).any((e) => e.name.endsWith('.ncx')),
+        isFalse,
+      );
       final opf = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
       );
       expect(opf, contains('version="3.0"'));
       expect(opf, contains('unique-identifier="pub-id"'));
@@ -184,7 +187,7 @@ void main() {
       expect(opf, contains('rel="record"'));
       expect(opf, contains('properties="onix"'));
       final nav = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/nav.xhtml')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/nav.xhtml'))!),
       );
       expect(nav, contains('epub:type="toc"'));
       expect(nav, contains('href="text/chapter_1.xhtml"'));
@@ -269,18 +272,26 @@ void main() {
 
       final book = builder.build();
       final bytes = await EpubWriter.writeBook(book);
-      final zip = ZipReader.decodeBytes(bytes);
-      expect(zip.entries.first.name, 'mimetype');
-      expect(zip.entries.any((e) => e.name == 'OEBPS/nav.xhtml'), isFalse);
-      expect(zip.entries.any((e) => e.name == 'OEBPS/toc.ncx'), isTrue);
+      final zip = await ZipReader.openBytes(bytes);
+      expect((await zip.readEntries()).first.name, 'mimetype');
+      expect(
+        (await zip.readEntries()).any((e) => e.name == 'OEBPS/nav.xhtml'),
+        isFalse,
+      );
+      expect(
+        (await zip.readEntries()).any((e) => e.name == 'OEBPS/toc.ncx'),
+        isTrue,
+      );
       final opf = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
       );
       expect(opf, contains('version="2.0"'));
       expect(opf, contains('toc="ncx"'));
       expect(opf, contains('<meta name="cover" content="cover-image"/>'));
       expect(opf, isNot(contains('properties="cover-image"')));
-      final ncx = utf8.decode(await zip.readBytes(zip.entry('OEBPS/toc.ncx')!));
+      final ncx = utf8.decode(
+        await zip.readBytes((await zip.findEntry('OEBPS/toc.ncx'))!),
+      );
       expect(ncx, contains('Chapitre 1'));
       expect(ncx, contains('Section'));
       expect(
@@ -330,7 +341,7 @@ void main() {
         book,
         options: const EpubWriteOptions(zip64: true),
       );
-      final zip = ZipReader.decodeBytes(zip64Bytes);
+      final zip = await ZipReader.openBytes(zip64Bytes);
       expect(zip.isZip64, isTrue);
       await zip.close();
       expect((await EpubReader.readBook(zip64Bytes)).title, 'Options');
@@ -425,11 +436,14 @@ void main() {
       () async {
         final original = await EpubReader.readBook(epub3Bytes());
         final bytes = await EpubWriter.writeBook(original);
-        final zip = ZipReader.decodeBytes(bytes);
-        expect(zip.entries.first.name, 'mimetype');
-        expect(zip.entries.any((e) => e.name == 'OEBPS/nav.xhtml'), isTrue);
+        final zip = await ZipReader.openBytes(bytes);
+        expect((await zip.readEntries()).first.name, 'mimetype');
+        expect(
+          (await zip.readEntries()).any((e) => e.name == 'OEBPS/nav.xhtml'),
+          isTrue,
+        );
         final opf = utf8.decode(
-          await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+          await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
         );
         expect(opf, contains('unique-identifier="pub-id"'));
         expect(opf, contains('dir="ltr"'));
@@ -551,9 +565,9 @@ void main() {
       () async {
         final original = await EpubReader.readBook(epub2Bytes());
         final bytes = await EpubWriter.writeBook(original);
-        final zip = ZipReader.decodeBytes(bytes);
+        final zip = await ZipReader.openBytes(bytes);
         final opf = utf8.decode(
-          await zip.readBytes(zip.entry('OPS/content.opf')!),
+          await zip.readBytes((await zip.findEntry('OPS/content.opf'))!),
         );
         expect(opf, contains('version="2.0"'));
         expect(
@@ -780,9 +794,9 @@ void main() {
         content: base.content,
       );
       final bytes = await EpubWriter.writeBook(book);
-      final zip = ZipReader.decodeBytes(bytes);
+      final zip = await ZipReader.openBytes(bytes);
       final opf = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
       );
       expect(opf, isNot(contains('dir="unknown"')));
       await zip.close();
@@ -842,9 +856,9 @@ void main() {
             ..addTextResource('styles/my style.css', 'p { color: blue; }')
             ..setCover(coverPngBytes, path: 'images/my cover.png');
       final bytes = await EpubWriter.writeBook(builder.build());
-      final zip = ZipReader.decodeBytes(bytes);
+      final zip = await ZipReader.openBytes(bytes);
       expect(
-        zip.entries.map((entry) => entry.name),
+        (await zip.readEntries()).map((entry) => entry.name),
         containsAll([
           'OEBPS/text/第 1 章.xhtml',
           'OEBPS/styles/my style.css',
@@ -852,7 +866,7 @@ void main() {
         ]),
       );
       final opf = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
       );
       expect(opf, contains('href="text/%E7%AC%AC%201%20%E7%AB%A0.xhtml"'));
       expect(opf, contains('href="styles/my%20style.css"'));
@@ -863,7 +877,7 @@ void main() {
         contains('refines="#pub-id" property="identifier-type">ISBN</meta>'),
       );
       final nav = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/nav.xhtml')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/nav.xhtml'))!),
       );
       expect(nav, contains('href="text/%E7%AC%AC%201%20%E7%AB%A0.xhtml"'));
       await zip.close();
@@ -897,8 +911,10 @@ void main() {
             ),
           );
       final bytes = await EpubWriter.writeBook(builder.build());
-      final zip = ZipReader.decodeBytes(bytes);
-      final ncx = utf8.decode(await zip.readBytes(zip.entry('OEBPS/toc.ncx')!));
+      final zip = await ZipReader.openBytes(bytes);
+      final ncx = utf8.decode(
+        await zip.readBytes((await zip.findEntry('OEBPS/toc.ncx'))!),
+      );
       expect(ncx, contains('src="text/%E7%AC%AC%201%20%E7%AB%A0.xhtml"'));
       await zip.close();
 
@@ -964,17 +980,21 @@ void main() {
       }
 
       final rootBytes = await EpubWriter.writeBook(makeBook(''));
-      final rootZip = ZipReader.decodeBytes(rootBytes);
+      final rootZip = await ZipReader.openBytes(rootBytes);
       expect(
-        rootZip.entries.map((entry) => entry.name),
+        (await rootZip.readEntries()).map((entry) => entry.name),
         containsAll(['content.opf', 'ch.xhtml', 'nav.xhtml']),
       );
       expect(
-        rootZip.entries.any((entry) => entry.name.startsWith('OEBPS/')),
+        (await rootZip.readEntries()).any(
+          (entry) => entry.name.startsWith('OEBPS/'),
+        ),
         isFalse,
       );
       final rootContainer = utf8.decode(
-        await rootZip.readBytes(rootZip.entry('META-INF/container.xml')!),
+        await rootZip.readBytes(
+          (await rootZip.findEntry('META-INF/container.xml'))!,
+        ),
       );
       expect(rootContainer, contains('full-path="content.opf"'));
       await rootZip.close();
@@ -984,9 +1004,9 @@ void main() {
       expect(rootBook.readingOrder.single.content, contains('Root chapter'));
 
       final spacedBytes = await EpubWriter.writeBook(makeBook('My Books'));
-      final spacedZip = ZipReader.decodeBytes(spacedBytes);
+      final spacedZip = await ZipReader.openBytes(spacedBytes);
       expect(
-        spacedZip.entries.map((entry) => entry.name),
+        (await spacedZip.readEntries()).map((entry) => entry.name),
         containsAll([
           'My Books/content.opf',
           'My Books/ch.xhtml',
@@ -994,7 +1014,9 @@ void main() {
         ]),
       );
       final spacedContainer = utf8.decode(
-        await spacedZip.readBytes(spacedZip.entry('META-INF/container.xml')!),
+        await spacedZip.readBytes(
+          (await spacedZip.findEntry('META-INF/container.xml'))!,
+        ),
       );
       expect(spacedContainer, contains('full-path="My%20Books/content.opf"'));
       await spacedZip.close();
@@ -1012,13 +1034,15 @@ void main() {
         identifier: 'urn:uuid:epub31',
       )..addChapter(EpubChapter(title: 'One', content: '<p>31</p>'));
       final bytes = await EpubWriter.writeBook(builder.build());
-      final zip = ZipReader.decodeBytes(bytes);
+      final zip = await ZipReader.openBytes(bytes);
       final opf = utf8.decode(
-        await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+        await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
       );
       expect(opf, contains('version="3.1"'));
       expect(
-        zip.entries.any((entry) => entry.name == 'OEBPS/nav.xhtml'),
+        (await zip.readEntries()).any(
+          (entry) => entry.name == 'OEBPS/nav.xhtml',
+        ),
         isTrue,
       );
       await zip.close();
@@ -1058,9 +1082,9 @@ void main() {
           content: base.content,
         );
         final bytes = await EpubWriter.writeBook(book);
-        final zip = ZipReader.decodeBytes(bytes);
+        final zip = await ZipReader.openBytes(bytes);
         final opf = utf8.decode(
-          await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+          await zip.readBytes((await zip.findEntry('OEBPS/content.opf'))!),
         );
         expect(opf, isNot(contains('toc="missing-ncx"')));
         await zip.close();

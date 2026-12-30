@@ -49,7 +49,7 @@ final class _CentralPiece {
   final int part;
 }
 
-MultiDiskFixture buildMultiDiskZip({
+Future<MultiDiskFixture> buildMultiDiskZip({
   List<ZipEntryData>? entries,
   Uint8List? sourceArchive,
   required int partCount,
@@ -60,7 +60,7 @@ MultiDiskFixture buildMultiDiskZip({
   bool eocdDiskSentinel = false,
   List<int>? chunkCuts,
   String? comment,
-}) {
+}) async {
   if (partCount < 1) {
     throw ArgumentError.value(partCount, 'partCount', 'must be positive');
   }
@@ -70,9 +70,9 @@ MultiDiskFixture buildMultiDiskZip({
   final archive =
       sourceArchive ??
       ZipEncoder(zip64: zip64, comment: comment).encodeBytes(entries!);
-  final reader = ZipReader.decodeBytes(archive);
+  final reader = await ZipReader.openBytes(archive);
   try {
-    final entryList = List<ZipEntry>.of(reader.entries);
+    final entryList = List<ZipEntry>.of((await reader.readEntries()));
     final eocdIndex = _findEocd(archive);
     if (eocdIndex < 0) throw StateError('EOCD not found');
     final centralStart = _centralOffset(archive, eocdIndex);

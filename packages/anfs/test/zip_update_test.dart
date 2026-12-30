@@ -307,7 +307,7 @@ void main() {
       expect(await rootNames(fs), ['archive.zip']);
       final reader = await openZipReader(fs, zipPath);
       expect(reader.comment, 'updated comment');
-      expect(reader.entries.map((entry) => entry.name), [
+      expect((await reader.readEntries()).map((entry) => entry.name), [
         'keep.txt',
         'empty/',
         'link',
@@ -316,28 +316,28 @@ void main() {
         'new-dir/',
         'new-link',
       ]);
-      final keep = reader.entry('keep.txt')!;
+      final keep = (await reader.findEntry('keep.txt'))!;
       expect(keep.comment, 'keep comment');
       expect(keep.lastModified, DateTime(2024, 1, 2, 3, 4, 6));
       expect(keep.extra, extra);
       expect(keep.externalAttributes, 0x81A00000);
       expect(await reader.readBytes(keep), utf8.encode('keep'));
-      expect(reader.entry('remove.txt'), isNull);
-      expect(reader.entry('link')!.isSymlink, isTrue);
+      expect((await reader.findEntry('remove.txt')), isNull);
+      expect((await reader.findEntry('link'))!.isSymlink, isTrue);
       expect(
-        await reader.readBytes(reader.entry('link')!),
+        await reader.readBytes((await reader.findEntry('link'))!),
         utf8.encode('keep.txt'),
       );
       expect(
-        await reader.readBytes(reader.entry('added.txt')!),
+        await reader.readBytes((await reader.findEntry('added.txt'))!),
         utf8.encode('added content'),
       );
       expect(
-        await reader.readBytes(reader.entry('stream.txt')!),
+        await reader.readBytes((await reader.findEntry('stream.txt'))!),
         utf8.encode('stream content'),
       );
-      expect(reader.entry('new-dir/')!.isDirectory, isTrue);
-      expect(reader.entry('new-link')!.isSymlink, isTrue);
+      expect((await reader.findEntry('new-dir/'))!.isDirectory, isTrue);
+      expect((await reader.findEntry('new-link'))!.isSymlink, isTrue);
       await reader.close();
     },
   );
@@ -351,7 +351,9 @@ void main() {
 
     final reader = await openZipReader(fs, zipPath);
     expect(reader.comment, 'closed by build');
-    expect(reader.entries.map((entry) => entry.name), ['keep.txt']);
+    expect((await reader.readEntries()).map((entry) => entry.name), [
+      'keep.txt',
+    ]);
     await reader.close();
     expect(await rootNames(fs), ['archive.zip']);
   });
@@ -375,8 +377,8 @@ void main() {
       await rewriter.addBytes('after.txt', const <int>[4]);
     });
     final reader = await openZipReader(fs, zipPath);
-    expect(reader.entry('after.txt'), isNotNull);
-    expect(await reader.readBytes(reader.entry('after.txt')!), [4]);
+    expect((await reader.findEntry('after.txt')), isNotNull);
+    expect(await reader.readBytes((await reader.findEntry('after.txt'))!), [4]);
     await reader.close();
   });
 
@@ -431,9 +433,9 @@ void main() {
       await rewriter.addBytes('fallback.txt', utf8.encode('fallback'));
     });
     final reader = await openZipReader(restricted, restrictedPath);
-    expect(reader.entry('remove.txt'), isNull);
+    expect((await reader.findEntry('remove.txt')), isNull);
     expect(
-      await reader.readBytes(reader.entry('fallback.txt')!),
+      await reader.readBytes((await reader.findEntry('fallback.txt'))!),
       utf8.encode('fallback'),
     );
     await reader.close();
@@ -512,7 +514,7 @@ void main() {
         await rewriter.copyAll();
       });
       final reader = await openZipReader(fs, zipPath);
-      expect(reader.entry('moved.txt'), isNull);
+      expect((await reader.findEntry('moved.txt')), isNull);
       await reader.close();
     },
   );
@@ -534,7 +536,7 @@ void main() {
     expect(await rootNames(fs), ['archive.zip']);
     final reader = await openZipReader(fs, zipPath);
     expect(
-      await reader.readBytes(reader.entry('retried.txt')!),
+      await reader.readBytes((await reader.findEntry('retried.txt'))!),
       utf8.encode('retried'),
     );
     await reader.close();

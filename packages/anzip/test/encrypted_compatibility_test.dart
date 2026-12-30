@@ -82,9 +82,9 @@ void main() {
         ];
 
     for (final testCase in cases) {
-      final reader = ZipReader.decodeBytes(_decode(testCase.archive));
+      final reader = await ZipReader.openBytes(_decode(testCase.archive));
       try {
-        final entry = reader.entry(testCase.name)!;
+        final entry = (await reader.findEntry(testCase.name))!;
         expect(entry.isEncrypted, isTrue, reason: testCase.name);
         expect(entry.compressionMethod, testCase.method, reason: testCase.name);
         expect(entry.compression, testCase.compression, reason: testCase.name);
@@ -102,9 +102,11 @@ void main() {
   test(
     'reads extra fields and UTF-8 passwords in both encryption modes',
     () async {
-      final aesReader = ZipReader.decodeBytes(_decode(winZipAesFixtureBase64));
+      final aesReader = await ZipReader.openBytes(
+        _decode(winZipAesFixtureBase64),
+      );
       try {
-        final extras = aesReader.entry('aes_extras.txt')!;
+        final extras = (await aesReader.findEntry('aes_extras.txt'))!;
         expect(extras.isEncrypted, isTrue);
         expect(extras.extra, isNotEmpty);
         expect(
@@ -113,14 +115,14 @@ void main() {
         );
         expect(
           await aesReader.readBytes(
-            aesReader.entry('aes_utf8_password.txt')!,
+            (await aesReader.findEntry('aes_utf8_password.txt'))!,
             password: '密码-pässwörd',
           ),
           utf8.encode('aes utf8 password payload' * 2),
         );
         await expectLater(
           aesReader.readBytes(
-            aesReader.entry('aes_utf8_password.txt')!,
+            (await aesReader.findEntry('aes_utf8_password.txt'))!,
             password: '密码',
           ),
           throwsA(isA<ZipException>()),
@@ -129,9 +131,11 @@ void main() {
         await aesReader.close();
       }
 
-      final zcReader = ZipReader.decodeBytes(_decode(zipCryptoFixtureBase64));
+      final zcReader = await ZipReader.openBytes(
+        _decode(zipCryptoFixtureBase64),
+      );
       try {
-        final extras = zcReader.entry('zc_extra_fields.txt')!;
+        final extras = (await zcReader.findEntry('zc_extra_fields.txt'))!;
         expect(extras.isEncrypted, isTrue);
         expect(extras.extra, isNotEmpty);
         expect(
@@ -140,14 +144,14 @@ void main() {
         );
         expect(
           await zcReader.readBytes(
-            zcReader.entry('zc_utf8_password.txt')!,
+            (await zcReader.findEntry('zc_utf8_password.txt'))!,
             password: '密码-pässwörd',
           ),
           utf8.encode('zip utf8 password payload' * 2),
         );
         await expectLater(
           zcReader.readBytes(
-            zcReader.entry('zc_utf8_password.txt')!,
+            (await zcReader.findEntry('zc_utf8_password.txt'))!,
             password: '密码',
           ),
           throwsA(isA<ZipException>()),
@@ -159,10 +163,12 @@ void main() {
   );
 
   test('reads encrypted entries with ZIP64 metadata', () async {
-    final reader = ZipReader.decodeBytes(_decode(zip64EncryptedFixtureBase64));
+    final reader = await ZipReader.openBytes(
+      _decode(zip64EncryptedFixtureBase64),
+    );
     try {
       expect(reader.isZip64, isTrue);
-      final aes = reader.entry('aes_zip64_store.txt')!;
+      final aes = (await reader.findEntry('aes_zip64_store.txt'))!;
       expect(aes.isZip64, isTrue);
       expect(aes.isEncrypted, isTrue);
       expect(aes.compressionMethod, 99);
@@ -172,7 +178,7 @@ void main() {
         utf8.encode('aes zip64 stored payload ' * 20),
       );
 
-      final zc = reader.entry('zc_zip64_deflate.txt')!;
+      final zc = (await reader.findEntry('zc_zip64_deflate.txt'))!;
       expect(zc.isZip64, isTrue);
       expect(zc.isEncrypted, isTrue);
       expect(zc.compressionMethod, 8);
@@ -198,7 +204,10 @@ void main() {
       ]);
       try {
         expect(
-          await reader.readBytes(reader.entry(name)!, password: password),
+          await reader.readBytes(
+            (await reader.findEntry(name))!,
+            password: password,
+          ),
           expected,
         );
       } finally {
@@ -207,7 +216,7 @@ void main() {
     }
 
     // ZipCrypto header split at offsets 5 and 12 (end of encryption header).
-    final zcFixture = buildMultiDiskZip(
+    final zcFixture = await buildMultiDiskZip(
       sourceArchive: _decode(zipCryptoFixtureBase64),
       partCount: 3,
       splitDataCutOffsets: <int, List<int>>{
@@ -223,7 +232,7 @@ void main() {
     );
 
     // AES-192 salt/verifier/tag split at offsets 6, 13, and size - 5.
-    final aesFixture = buildMultiDiskZip(
+    final aesFixture = await buildMultiDiskZip(
       sourceArchive: _decode(winZipAesFixtureBase64),
       partCount: 4,
       splitDataCutOffsets: <int, List<int>>{
@@ -240,10 +249,12 @@ void main() {
 
     // Split at the end of compressed data so the descriptor is in its own part.
     final archive = _decode(winZipAesFixtureBase64);
-    final probe = ZipReader.decodeBytes(archive);
-    final compressedSize = probe.entry('aes128_deflate.txt')!.compressedSize;
+    final probe = await ZipReader.openBytes(archive);
+    final compressedSize = (await probe.findEntry(
+      'aes128_deflate.txt',
+    ))!.compressedSize;
     await probe.close();
-    final descriptorFixture = buildMultiDiskZip(
+    final descriptorFixture = await buildMultiDiskZip(
       sourceArchive: archive,
       partCount: 3,
       splitDataCutOffsets: <int, List<int>>{

@@ -628,9 +628,9 @@ void main() {
           zip64: false,
         );
         final archive = concatZipBytes(<Uint8List>[central, eocd]);
-        final reader = ZipReader.decodeBytes(archive);
+        final reader = await ZipReader.openBytes(archive);
         try {
-          final entry = reader.entries.single;
+          final entry = (await reader.readEntries()).single;
           expect(entry.name, 'a');
           expect(entry.localHeaderOffset, offset);
           expect(entry.versionNeeded, 45);

@@ -1,5 +1,10 @@
-## Unreleased
+## 4.0.0
 
+- **Breaking:** `ZipReader.open`/`openParts` now read only the end-of-central-directory records up front and load central-directory entries on demand through bounded windows. The synchronous `entries` and `entry(name)` API and synchronous `decodeBytes` were replaced by `entryCount`, `readEntries({startIndex, count})`, `findEntry(name)`, async `safeEntryPaths()`, and async `openBytes(bytes)`.
+- Added `ZipReaderOptions` (`readChunkSize`, `centralDirectoryWindowSize`, `centralDirectoryCacheWindows`, `wholeEntryReadThreshold`), `ZipEntryReadOptions` (`chunkSize`, `mode`, `wholeEntryReadThreshold`), and `ZipEntryReadMode` (`auto`, `chunked`, `whole`), plus `openReadByName`/`readBytesByName` convenience methods.
+- Opening a no-comment archive now reads only the final 22 bytes instead of up to 64 KiB; archives with comments expand the EOCD search window on demand.
+- `readBytes` defaults to automatic whole-entry reads for small compressed entries; `openRead` stays chunked by default and supports explicit `whole` mode. CRC, size, and WinZip AES authentication checks still run for whole-entry reads.
+- Added byte-range efficiency tests covering EOCD tail reads, central-directory windows, window-spanning records, configurable chunks, whole-entry reads, and option validation.
 - Made `ZipRandomAccess` range checks robust against integer overflow on `offset + length`.
 - Released inflater and decryptor resources immediately when closing an entry with known local-header sizes (remaining stream bytes are still skipped without verification when advancing to the next entry).
 

@@ -91,7 +91,7 @@ void main() {
       final reader = await openZipReader(fs, zipPath);
       try {
         expect(reader.comment, 'old comment');
-        final aes = reader.entry('aes.txt')!;
+        final aes = (await reader.findEntry('aes.txt'))!;
         expect(aes.isEncrypted, isTrue);
         expect(_countExtraId(aes.extra, 0x9901), 1);
         expect(
@@ -102,7 +102,7 @@ void main() {
           reader.readBytes(aes, password: 'old-secret'),
           throwsA(isA<anzip.ZipException>()),
         );
-        final zipcrypto = reader.entry('zipcrypto.txt')!;
+        final zipcrypto = (await reader.findEntry('zipcrypto.txt'))!;
         expect(zipcrypto.isEncrypted, isTrue);
         expect(
           await reader.readBytes(zipcrypto, password: 'new-secret'),
@@ -110,17 +110,17 @@ void main() {
         );
         expect(
           await reader.readBytes(
-            reader.entry('added-secret.txt')!,
+            (await reader.findEntry('added-secret.txt'))!,
             password: 'new-secret',
           ),
           utf8.encode('added secret'),
         );
         expect(
-          await reader.readBytes(reader.entry('added-plain.txt')!),
+          await reader.readBytes((await reader.findEntry('added-plain.txt'))!),
           utf8.encode('added plain'),
         );
-        expect(reader.entry('dir/')!.isEncrypted, isFalse);
-        expect(reader.entry('dir/')!.isDirectory, isTrue);
+        expect((await reader.findEntry('dir/'))!.isEncrypted, isFalse);
+        expect((await reader.findEntry('dir/'))!.isDirectory, isTrue);
       } finally {
         await reader.close();
       }
@@ -157,20 +157,20 @@ void main() {
           'dir/',
           'plain-added.txt',
         ]) {
-          final entry = reader.entry(name)!;
+          final entry = (await reader.findEntry(name))!;
           expect(entry.isEncrypted, isFalse, reason: name);
           expect(_countExtraId(entry.extra, 0x9901), 0, reason: name);
         }
         expect(
-          await reader.readBytes(reader.entry('aes.txt')!),
+          await reader.readBytes((await reader.findEntry('aes.txt'))!),
           utf8.encode('aes source content'),
         );
         expect(
-          await reader.readBytes(reader.entry('zipcrypto.txt')!),
+          await reader.readBytes((await reader.findEntry('zipcrypto.txt'))!),
           utf8.encode('zipcrypto source content'),
         );
         expect(
-          await reader.readBytes(reader.entry('plain-added.txt')!),
+          await reader.readBytes((await reader.findEntry('plain-added.txt'))!),
           utf8.encode('plain added'),
         );
       } finally {
@@ -201,30 +201,30 @@ void main() {
 
     final reader = await openZipReader(fs, zipPath);
     try {
-      expect(reader.entry('aes.txt')!.isEncrypted, isTrue);
-      expect(reader.entry('private.txt')!.isEncrypted, isTrue);
-      expect(reader.entry('zipcrypto.txt')!.isEncrypted, isFalse);
-      expect(reader.entry('public.txt')!.isEncrypted, isFalse);
+      expect((await reader.findEntry('aes.txt'))!.isEncrypted, isTrue);
+      expect((await reader.findEntry('private.txt'))!.isEncrypted, isTrue);
+      expect((await reader.findEntry('zipcrypto.txt'))!.isEncrypted, isFalse);
+      expect((await reader.findEntry('public.txt'))!.isEncrypted, isFalse);
       expect(
         await reader.readBytes(
-          reader.entry('aes.txt')!,
+          (await reader.findEntry('aes.txt'))!,
           password: 'mixed-secret',
         ),
         utf8.encode('aes source content'),
       );
       expect(
         await reader.readBytes(
-          reader.entry('private.txt')!,
+          (await reader.findEntry('private.txt'))!,
           password: 'mixed-secret',
         ),
         utf8.encode('private'),
       );
       expect(
-        await reader.readBytes(reader.entry('zipcrypto.txt')!),
+        await reader.readBytes((await reader.findEntry('zipcrypto.txt'))!),
         utf8.encode('zipcrypto source content'),
       );
       expect(
-        await reader.readBytes(reader.entry('public.txt')!),
+        await reader.readBytes((await reader.findEntry('public.txt'))!),
         utf8.encode('public'),
       );
     } finally {
@@ -255,7 +255,7 @@ void main() {
       try {
         expect(
           await reader.readBytes(
-            reader.entry('aes.txt')!,
+            (await reader.findEntry('aes.txt'))!,
             password: 'old-secret',
           ),
           utf8.encode('aes source content'),

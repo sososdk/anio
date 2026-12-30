@@ -69,11 +69,11 @@ void main() {
     final reader = await fs.openZipReader(zipPath);
     expect(reader.comment, 'written to disk');
     expect(
-      await reader.readBytes(reader.entry('hello.txt')!),
+      await reader.readBytes((await reader.findEntry('hello.txt'))!),
       utf8.encode('Hello from disk!'),
     );
     expect(
-      await reader.readBytes(reader.entry('streamed.bin')!),
+      await reader.readBytes((await reader.findEntry('streamed.bin'))!),
       List<int>.generate(5000, (i) => i & 0xFF),
     );
     await reader.close();
@@ -123,8 +123,14 @@ void main() {
 
     final reader = await fs.openZipReader(zipPath);
     expect(reader.comment, 'updated on disk');
-    expect(reader.entries.map((entry) => entry.name), ['a.txt', 'c.txt']);
-    expect(await reader.readBytes(reader.entry('c.txt')!), utf8.encode('c'));
+    expect((await reader.readEntries()).map((entry) => entry.name), [
+      'a.txt',
+      'c.txt',
+    ]);
+    expect(
+      await reader.readBytes((await reader.findEntry('c.txt'))!),
+      utf8.encode('c'),
+    );
     await reader.close();
 
     final before = await io.File(zipPath.toString()).readAsBytes();
@@ -146,7 +152,7 @@ void main() {
   test(
     'opens multi-part files on a real file system and closes handles',
     () async {
-      final fixture = buildMultiDiskZip(
+      final fixture = await buildMultiDiskZip(
         entries: [
           anzip.ZipEntryData.bytes(
             'one.txt',
@@ -169,7 +175,7 @@ void main() {
 
       final reader = await fs.openZipReaderParts(paths);
       expect(
-        await reader.readBytes(reader.entry('one.txt')!),
+        await reader.readBytes((await reader.findEntry('one.txt'))!),
         utf8.encode('part one data'),
       );
       await reader.close();

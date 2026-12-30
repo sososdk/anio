@@ -7,23 +7,23 @@ final class _EpubArchive {
   final ZipReader zip;
   final EpubReaderOptions options;
 
-  ZipEntry? entry(String path) {
-    final exact = zip.entry(path);
+  Future<ZipEntry?> entry(String path) async {
+    final exact = await zip.findEntry(path);
     if (exact != null) return exact;
     if (path.contains('%')) {
       final decoded = _tryDecodeFull(path);
       if (decoded != path) {
-        final decodedEntry = zip.entry(decoded);
+        final decodedEntry = await zip.findEntry(decoded);
         if (decodedEntry != null) return decodedEntry;
       }
     }
     final encoded = _tryEncodePath(path);
-    if (encoded != path) return zip.entry(encoded);
+    if (encoded != path) return zip.findEntry(encoded);
     return null;
   }
 
   Future<Uint8List> readBytes(String path) async {
-    final e = entry(path);
+    final e = await entry(path);
     if (e == null) {
       throw EpubContentException('EPUB file "$path" not found in archive.');
     }
@@ -240,7 +240,7 @@ Future<String?> _readPackageFilePath(
 ) async {
   const path = 'META-INF/container.xml';
   final containerOptions = options.containerFileReaderOptions;
-  final entry = archive.entry(path);
+  final entry = await archive.entry(path);
   if (entry == null) {
     if (containerOptions.ignoreMissingContainerFile) return null;
     throw const EpubContainerException(
@@ -322,7 +322,7 @@ Future<EpubPackage> _readPackage(
       'EPUB parsing error: package document path is missing.',
     );
   }
-  final entry = archive.entry(packageFilePath);
+  final entry = await archive.entry(packageFilePath);
   if (entry == null) {
     if (packageOptions.ignoreMissingPackageFile) {
       return _emptyPackage(options);
@@ -895,7 +895,7 @@ Future<Epub2Ncx?> _readNcx(
     );
   }
   final filePath = _combinePath(contentDirectoryPath, manifestItem.href);
-  final entry = archive.entry(filePath);
+  final entry = await archive.entry(filePath);
   if (entry == null) {
     if (ncxOptions.ignoreMissingTocFileError) return null;
     throw Epub2NcxException(
@@ -1221,7 +1221,7 @@ Future<Epub3NavDocument?> _readNavDocument(
     );
   }
   final filePath = _combinePath(contentDirectoryPath, navItem.href);
-  final entry = archive.entry(filePath);
+  final entry = await archive.entry(filePath);
   if (entry == null) {
     if (navOptions.ignoreMissingNavFileError) return null;
     throw Epub3NavException(
@@ -1394,7 +1394,7 @@ Future<EpubSmil?> _readSmil(
   EpubReaderOptions options,
 ) async {
   final smilOptions = options.smilReaderOptions;
-  final entry = archive.entry(filePath);
+  final entry = await archive.entry(filePath);
   if (entry == null) {
     if (smilOptions.ignoreMissingSmilFileError) return null;
     throw EpubSmilException('SMIL file "$filePath" not found.');
@@ -1611,7 +1611,7 @@ EpubContentRef _buildContentRefs(
     if (local) {
       final filePath = _combinePath(contentDirectoryPath, href);
       Future<Uint8List> loader() async {
-        final entry = archive.entry(filePath);
+        final entry = await archive.entry(filePath);
         if (entry == null) {
           if (contentOptions.ignoreMissingFileError) return Uint8List(0);
           throw EpubContentException(

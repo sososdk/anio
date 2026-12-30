@@ -183,7 +183,7 @@ void main() {
         ),
         ZipEntryData.symlink('link', 'target/path', comment: 'symlink comment'),
       ]);
-      final reader = ZipReader.decodeBytes(original);
+      final reader = await ZipReader.openBytes(original);
       final sink = _CollectingSink();
       final rewriter = ZipRewriter(reader, sink, comment: 'new comment');
       await rewriter.copyAll(where: (entry) => entry.name != 'remove.txt');
@@ -206,14 +206,14 @@ void main() {
 
       // The source reader remains owned by the caller.
       expect(
-        await reader.readBytes(reader.entry('keep.txt')!),
+        await reader.readBytes((await reader.findEntry('keep.txt'))!),
         utf8.encode('keep content'),
       );
       await reader.close();
 
-      final result = ZipReader.decodeBytes(sink.takeBytes());
+      final result = await ZipReader.openBytes(sink.takeBytes());
       expect(result.comment, 'new comment');
-      expect(result.entries.map((e) => e.name), [
+      expect((await result.readEntries()).map((e) => e.name), [
         'keep.txt',
         'empty-dir/',
         'link',
@@ -222,7 +222,7 @@ void main() {
         'new-dir/',
         'new-link',
       ]);
-      final keep = result.entry('keep.txt')!;
+      final keep = (await result.findEntry('keep.txt'))!;
       expect(keep.comment, 'keep comment');
       expect(keep.lastModified, DateTime(2024, 1, 2, 3, 4, 6));
       expect(keep.extra, extra);
@@ -230,34 +230,34 @@ void main() {
       expect(keep.compression, ZipCompression.deflate);
       expect(await result.readBytes(keep), utf8.encode('keep content'));
 
-      final emptyDir = result.entry('empty-dir/')!;
+      final emptyDir = (await result.findEntry('empty-dir/'))!;
       expect(emptyDir.isDirectory, isTrue);
       expect(emptyDir.lastModified, DateTime(2021, 9, 10, 11, 12, 14));
       expect(emptyDir.extra, extra);
       expect(emptyDir.externalAttributes, 0x41ED0010);
 
-      final link = result.entry('link')!;
+      final link = (await result.findEntry('link'))!;
       expect(link.isSymlink, isTrue);
       expect(link.comment, 'symlink comment');
       expect(link.externalAttributes, 0xA1FF0000);
       expect(await result.readBytes(link), utf8.encode('target/path'));
 
-      final added = result.entry('added.txt')!;
+      final added = (await result.findEntry('added.txt'))!;
       expect(added.extra, extra);
       expect(added.externalAttributes, 0x81A00000);
       expect(added.lastModified, DateTime(2023, 5, 6, 7, 8, 10));
       expect(await result.readBytes(added), utf8.encode('added content'));
       expect(
-        await result.readBytes(result.entry('stream.txt')!),
+        await result.readBytes((await result.findEntry('stream.txt'))!),
         utf8.encode('stream content'),
       );
-      expect(result.entry('new-dir/')!.isDirectory, isTrue);
-      expect(result.entry('new-link')!.isSymlink, isTrue);
+      expect((await result.findEntry('new-dir/'))!.isDirectory, isTrue);
+      expect((await result.findEntry('new-link'))!.isSymlink, isTrue);
       expect(
-        await result.readBytes(result.entry('new-link')!),
+        await result.readBytes((await result.findEntry('new-link'))!),
         utf8.encode('target2'),
       );
-      expect(result.entry('remove.txt'), isNull);
+      expect((await result.findEntry('remove.txt')), isNull);
     },
   );
 
@@ -269,27 +269,28 @@ void main() {
         compression: ZipCompression.store,
       ),
     ]);
-    final reader = ZipReader.decodeBytes(original);
+    final reader = await ZipReader.openBytes(original);
     final sink = _CollectingSink();
     final rewriter = ZipRewriter(reader, sink);
-    final entry = reader.entries.single;
+    final entry = (await reader.readEntries()).single;
     await rewriter.copyEntry(
       entry,
       name: 'renamed.txt',
       compression: ZipCompression.deflate,
     );
     await rewriter.close();
-    final result = ZipReader.decodeBytes(sink.takeBytes());
-    final renamed = result.entry('renamed.txt')!;
+    final result = await ZipReader.openBytes(sink.takeBytes());
+    final renamed = (await result.findEntry('renamed.txt'))!;
     expect(renamed.compression, ZipCompression.deflate);
     expect(await result.readBytes(renamed), utf8.encode('stored data'));
-    expect(result.entry('stored.txt'), isNull);
+    expect((await result.findEntry('stored.txt')), isNull);
+    final sourceEntry = (await reader.readEntries()).single;
     await reader.close();
 
-    final otherReader = ZipReader.decodeBytes(original);
+    final otherReader = await ZipReader.openBytes(original);
     final otherRewriter = ZipRewriter(otherReader, _CollectingSink());
     await expectLater(
-      otherRewriter.copyEntry(reader.entries.single),
+      otherRewriter.copyEntry(sourceEntry),
       throwsA(isA<ArgumentError>()),
     );
     await otherRewriter.close();
@@ -300,15 +301,15 @@ void main() {
     final original = ZipEncoder(zip64: true).encodeBytes([
       ZipEntryData.bytes('a.txt', utf8.encode('zip64 data'), extra: extra),
     ]);
-    final reader = ZipReader.decodeBytes(original);
-    expect(reader.entries.single.extra.length, 20 + extra.length);
+    final reader = await ZipReader.openBytes(original);
+    expect((await reader.readEntries()).single.extra.length, 20 + extra.length);
 
     final sink = _CollectingSink();
     final rewriter = ZipRewriter(reader, sink);
     await rewriter.copyAll();
     await rewriter.close();
-    final result = ZipReader.decodeBytes(sink.takeBytes());
-    final entry = result.entries.single;
+    final result = await ZipReader.openBytes(sink.takeBytes());
+    final entry = (await result.readEntries()).single;
     expect(entry.isZip64, isFalse);
     expect(entry.extra, extra);
     expect(await result.readBytes(entry), utf8.encode('zip64 data'));
@@ -317,8 +318,8 @@ void main() {
     final zip64Rewriter = ZipRewriter(reader, zip64Sink, zip64: true);
     await zip64Rewriter.copyAll();
     await zip64Rewriter.close();
-    final zip64Result = ZipReader.decodeBytes(zip64Sink.takeBytes());
-    final zip64Entry = zip64Result.entries.single;
+    final zip64Result = await ZipReader.openBytes(zip64Sink.takeBytes());
+    final zip64Entry = (await zip64Result.readEntries()).single;
     expect(zip64Entry.isZip64, isTrue);
     expect(zip64Entry.extra.length, 20 + extra.length);
     expect(zip64Entry.extra.sublist(20), extra);
@@ -334,14 +335,21 @@ void main() {
         _RawEntry('keep.txt', [7]),
         _RawEntry('dup.txt', [4, 5, 6]),
       ]);
-      final reader = ZipReader.decodeBytes(original);
+      final reader = await ZipReader.openBytes(original);
       final sink = _CollectingSink();
       final rewriter = ZipRewriter(reader, sink);
       await rewriter.copyAll();
       await rewriter.close();
-      final result = ZipReader.decodeBytes(sink.takeBytes());
-      expect(result.entries.map((e) => e.name), ['dup.txt', 'keep.txt']);
-      expect(await result.readBytes(result.entry('dup.txt')!), [1, 2, 3]);
+      final result = await ZipReader.openBytes(sink.takeBytes());
+      expect((await result.readEntries()).map((e) => e.name), [
+        'dup.txt',
+        'keep.txt',
+      ]);
+      expect(await result.readBytes((await result.findEntry('dup.txt'))!), [
+        1,
+        2,
+        3,
+      ]);
       await reader.close();
     },
   );
@@ -353,16 +361,16 @@ void main() {
         _RawEntry('d', [], externalAttributes: 0x41ED0010),
         _RawEntry('d', [1, 2, 3]),
       ]);
-      final reader = ZipReader.decodeBytes(original);
-      expect(reader.entries.first.isDirectory, isTrue);
-      expect(reader.entries.first.name, 'd');
+      final reader = await ZipReader.openBytes(original);
+      expect((await reader.readEntries()).first.isDirectory, isTrue);
+      expect((await reader.readEntries()).first.name, 'd');
       final sink = _CollectingSink();
       final rewriter = ZipRewriter(reader, sink);
       await rewriter.copyAll();
       await rewriter.close();
-      final result = ZipReader.decodeBytes(sink.takeBytes());
-      expect(result.entries.length, 1);
-      final entry = result.entries.single;
+      final result = await ZipReader.openBytes(sink.takeBytes());
+      expect((await result.readEntries()).length, 1);
+      final entry = (await result.readEntries()).single;
       expect(entry.name, 'd');
       expect(entry.isDirectory, isTrue);
       expect(entry.externalAttributes, 0x41ED0010);
@@ -379,25 +387,23 @@ void main() {
         compression: ZipCompression.store,
       ),
     ]);
-    final reader = ZipReader.decodeBytes(original);
+    final reader = await ZipReader.openBytes(original);
     final sink = _CollectingSink();
     final rewriter = ZipRewriter(reader, sink);
     await rewriter.copyAll();
     await rewriter.close();
-    final result = ZipReader.decodeBytes(sink.takeBytes());
-    final stored = result.entries.single;
+    final result = await ZipReader.openBytes(sink.takeBytes());
+    final stored = (await result.readEntries()).single;
     expect(stored.compression, ZipCompression.store);
     expect(await result.readBytes(stored), utf8.encode('stored data'));
     await reader.close();
 
-    final closedReader = ZipReader.decodeBytes(original);
+    final closedReader = await ZipReader.openBytes(original);
     final closedRewriter = ZipRewriter(closedReader, _CollectingSink());
+    final closedEntry = (await closedReader.readEntries()).single;
     await closedReader.close();
     await expectLater(closedRewriter.copyAll(), throwsStateError);
-    await expectLater(
-      closedRewriter.copyEntry(closedReader.entries.single),
-      throwsStateError,
-    );
+    await expectLater(closedRewriter.copyEntry(closedEntry), throwsStateError);
     await closedRewriter.close();
   });
 
@@ -405,7 +411,7 @@ void main() {
     final original = ZipEncoder().encodeBytes([
       ZipEntryData.bytes('a.txt', const <int>[1]),
     ]);
-    final reader = ZipReader.decodeBytes(original);
+    final reader = await ZipReader.openBytes(original);
     final rewriter = ZipRewriter(reader, _CollectingSink());
     final marker = StateError('where failed');
     await expectLater(
@@ -424,7 +430,7 @@ void main() {
     final central = _findSignature(encrypted, 0x02014B50);
     _writeUint16(encrypted, local + 6, 1);
     _writeUint16(encrypted, central + 8, 1);
-    final encryptedReader = ZipReader.decodeBytes(encrypted);
+    final encryptedReader = await ZipReader.openBytes(encrypted);
     final encryptedRewriter = ZipRewriter(encryptedReader, _CollectingSink());
     await expectLater(
       encryptedRewriter.copyAll(),
@@ -440,7 +446,7 @@ void main() {
     final central2 = _findSignature(unsupported, 0x02014B50);
     _writeUint16(unsupported, local2 + 8, 12);
     _writeUint16(unsupported, central2 + 10, 12);
-    final unsupportedReader = ZipReader.decodeBytes(unsupported);
+    final unsupportedReader = await ZipReader.openBytes(unsupported);
     final unsupportedRewriter = ZipRewriter(
       unsupportedReader,
       _CollectingSink(),
@@ -459,7 +465,7 @@ void main() {
     final dirCentral = _findSignature(badDirectory, 0x02014B50);
     _writeUint16(badDirectory, dirLocal + 8, 12);
     _writeUint16(badDirectory, dirCentral + 10, 12);
-    final dirReader = ZipReader.decodeBytes(badDirectory);
+    final dirReader = await ZipReader.openBytes(badDirectory);
     final dirRewriter = ZipRewriter(dirReader, _CollectingSink());
     await expectLater(dirRewriter.copyAll(), throwsA(isA<ZipException>()));
     await dirRewriter.close();
@@ -472,7 +478,7 @@ void main() {
       final original = ZipEncoder().encodeBytes([
         ZipEntryData.bytes('a.txt', utf8.encode('data')),
       ]);
-      final reader = ZipReader.decodeBytes(original);
+      final reader = await ZipReader.openBytes(original);
       final sink = _CollectingSink()..failOnWrite = StateError('disk full');
       final rewriter = ZipRewriter(reader, sink);
       final error = await rewriter.copyAll().then<Object?>(
@@ -490,7 +496,7 @@ void main() {
     final original = ZipEncoder().encodeBytes([
       ZipEntryData.bytes('a.txt', utf8.encode('data')),
     ]);
-    final reader = ZipReader.decodeBytes(original);
+    final reader = await ZipReader.openBytes(original);
     final rewriter = ZipRewriter(reader, _CollectingSink());
     await rewriter.close();
     expect(() => rewriter.addBytes('b.txt', const <int>[1]), throwsStateError);

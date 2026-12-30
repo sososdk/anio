@@ -190,7 +190,7 @@ Future<void> main() async {
 
   // Stream entries directly from a ZIP file without loading the whole archive.
   final reader = await fs.openZipReader(zipPath);
-  final entry = reader.entry('docs/readme.txt')!;
+  final entry = (await reader.findEntry('docs/readme.txt'))!;
   final source = (await reader.openRead(entry)).buffer();
   final text = await source.readString();
   await source.close();
@@ -335,7 +335,7 @@ await updateZip(
 ### Extracting an archive safely
 
 `extractZip` (or `fs.extractZip`) validates all entry names and conflicts with
-`ZipReader.safeEntryPaths()` before writing anything, then streams entries into
+`await ZipReader.safeEntryPaths()` before writing anything, then streams entries into
 `destinationDirectory`:
 
 ```dart

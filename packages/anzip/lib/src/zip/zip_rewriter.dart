@@ -152,7 +152,7 @@ final class ZipRewriter {
   }) async {
     _checkOpen();
     final copiedNames = <String>{};
-    for (final entry in _reader.entries) {
+    for (final entry in await _reader.readEntries()) {
       if (where != null && !where(entry)) continue;
       if (!copiedNames.add(entry.name)) continue;
       await copyEntry(entry, encryption: encryption);

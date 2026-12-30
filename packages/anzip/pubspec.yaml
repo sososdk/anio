@@ -1,6 +1,6 @@
 name: anzip
 description: Pure Dart ZIP archive reader and writer with streaming Store/Deflate, ZipCrypto/WinZip AES, sequential and multi-disk reads/writes, ZIP64, and safe path validation.
-version: 3.9.0
+version: 4.0.0
 homepage: https://github.com/sososdk/anio/tree/master/packages/anzip
 repository: https://github.com/sososdk/anio
 issue_tracker: https://github.com/sososdk/anio/issues

@@ -79,12 +79,12 @@ void main() {
   test(
     'reads ZipCrypto Store/Deflate, descriptors, empty, and sibling',
     () async {
-      final reader = ZipReader.decodeBytes(_decode(zipCryptoFixtureBase64));
+      final reader = await ZipReader.openBytes(_decode(zipCryptoFixtureBase64));
       try {
-        final store = reader.entry('zc_store.txt')!;
-        final deflate = reader.entry('zc_deflate.txt')!;
-        final plain = reader.entry('plain.txt')!;
-        final empty = reader.entry('zc_empty.txt')!;
+        final store = (await reader.findEntry('zc_store.txt'))!;
+        final deflate = (await reader.findEntry('zc_deflate.txt'))!;
+        final plain = (await reader.findEntry('plain.txt'))!;
+        final empty = (await reader.findEntry('zc_empty.txt'))!;
         expect(store.isEncrypted, isTrue);
         expect(store.compression, ZipCompression.store);
         expect(deflate.isEncrypted, isTrue);
@@ -103,21 +103,21 @@ void main() {
         expect(await reader.readBytes(empty, password: 'zip-secret'), isEmpty);
         expect(
           await reader.readBytes(
-            reader.entry('zc_empty_password.txt')!,
+            (await reader.findEntry('zc_empty_password.txt'))!,
             password: '',
           ),
           utf8.encode('zip empty password'),
         );
         expect(
           await reader.readBytes(
-            reader.entry('zc_utf8_password.txt')!,
+            (await reader.findEntry('zc_utf8_password.txt'))!,
             password: '密码-pässwörd',
           ),
           utf8.encode('zip utf8 password payload' * 2),
         );
         expect(
           await reader.readBytes(
-            reader.entry('zc_extra_fields.txt')!,
+            (await reader.findEntry('zc_extra_fields.txt'))!,
             password: 'zip-secret',
           ),
           utf8.encode('zipcrypto with extra fields'),
@@ -149,12 +149,12 @@ void main() {
   test(
     'reads WinZip AES AE-1/AE-2 across key strengths and small reads',
     () async {
-      final reader = ZipReader.decodeBytes(_decode(winZipAesFixtureBase64));
+      final reader = await ZipReader.openBytes(_decode(winZipAesFixtureBase64));
       try {
-        final aes128 = reader.entry('aes128_deflate.txt')!;
-        final aes192 = reader.entry('aes192_store.txt')!;
-        final aes256 = reader.entry('aes256_deflate.txt')!;
-        final empty = reader.entry('aes_empty.txt')!;
+        final aes128 = (await reader.findEntry('aes128_deflate.txt'))!;
+        final aes192 = (await reader.findEntry('aes192_store.txt'))!;
+        final aes256 = (await reader.findEntry('aes256_deflate.txt'))!;
+        final empty = (await reader.findEntry('aes_empty.txt'))!;
         expect(aes128.isEncrypted, isTrue);
         expect(aes128.compressionMethod, 99);
         expect(aes128.compression, ZipCompression.deflate);
@@ -180,35 +180,35 @@ void main() {
         );
         expect(
           await reader.readBytes(
-            reader.entry('aes_ae1_deflate.txt')!,
+            (await reader.findEntry('aes_ae1_deflate.txt'))!,
             password: 'aes-password',
           ),
           utf8.encode('aes ae1 deflate payload ' * 100),
         );
         expect(
           await reader.readBytes(
-            reader.entry('aes_ae2_store.txt')!,
+            (await reader.findEntry('aes_ae2_store.txt'))!,
             password: 'aes-password',
           ),
           utf8.encode('aes ae2 store payload' * 40),
         );
         expect(
           await reader.readBytes(
-            reader.entry('aes_empty_password.txt')!,
+            (await reader.findEntry('aes_empty_password.txt'))!,
             password: '',
           ),
           utf8.encode('aes empty password payload'),
         );
         expect(
           await reader.readBytes(
-            reader.entry('aes_extras.txt')!,
+            (await reader.findEntry('aes_extras.txt'))!,
             password: 'aes-password',
           ),
           utf8.encode('aes with surrounding extra fields'),
         );
         expect(
           await reader.readBytes(
-            reader.entry('aes_utf8_password.txt')!,
+            (await reader.findEntry('aes_utf8_password.txt'))!,
             password: '密码-pässwörd',
           ),
           utf8.encode('aes utf8 password payload' * 2),
@@ -230,8 +230,8 @@ void main() {
   );
 
   test('password errors and missing passwords throw ZipException', () async {
-    final zcReader = ZipReader.decodeBytes(_decode(zipCryptoFixtureBase64));
-    final zcEntry = zcReader.entry('zc_store.txt')!;
+    final zcReader = await ZipReader.openBytes(_decode(zipCryptoFixtureBase64));
+    final zcEntry = (await zcReader.findEntry('zc_store.txt'))!;
     await expectLater(zcReader.openRead(zcEntry), throwsA(isA<ZipException>()));
     await expectLater(
       zcReader.readBytes(zcEntry, password: 'wrong-password'),
@@ -239,22 +239,24 @@ void main() {
     );
     await expectLater(
       zcReader.readBytes(
-        zcReader.entry('zc_deflate.txt')!,
+        (await zcReader.findEntry('zc_deflate.txt'))!,
         password: 'wrong-password',
       ),
       throwsA(isA<ZipException>()),
     );
     await expectLater(
       zcReader.readBytes(
-        zcReader.entry('zc_utf8_password.txt')!,
+        (await zcReader.findEntry('zc_utf8_password.txt'))!,
         password: 'wrong-password',
       ),
       throwsA(isA<ZipException>()),
     );
     await zcReader.close();
 
-    final aesReader = ZipReader.decodeBytes(_decode(winZipAesFixtureBase64));
-    final aesEntry = aesReader.entry('aes192_store.txt')!;
+    final aesReader = await ZipReader.openBytes(
+      _decode(winZipAesFixtureBase64),
+    );
+    final aesEntry = (await aesReader.findEntry('aes192_store.txt'))!;
     await expectLater(
       aesReader.openRead(aesEntry),
       throwsA(isA<ZipException>()),
@@ -265,14 +267,14 @@ void main() {
     );
     await expectLater(
       aesReader.readBytes(
-        aesReader.entry('aes128_deflate.txt')!,
+        (await aesReader.findEntry('aes128_deflate.txt'))!,
         password: 'wrong-password',
       ),
       throwsA(isA<ZipException>()),
     );
     await expectLater(
       aesReader.readBytes(
-        aesReader.entry('aes_utf8_password.txt')!,
+        (await aesReader.findEntry('aes_utf8_password.txt'))!,
         password: 'wrong-password',
       ),
       throwsA(isA<ZipException>()),
@@ -289,8 +291,8 @@ void main() {
   test('AES HMAC, AE-1 CRC, and AE-2 CRC semantics', () async {
     // Tampered authentication tag fails HMAC verification at end of read.
     var bytes = _decode(winZipAesFixtureBase64);
-    var ref = ZipReader.decodeBytes(bytes);
-    var local = ref.entry('aes192_store.txt')!.localHeaderOffset;
+    var ref = await ZipReader.openBytes(bytes);
+    var local = (await ref.findEntry('aes192_store.txt'))!.localHeaderOffset;
     await ref.close();
     final nameLength = _u16(bytes, local + 26);
     final extraLength = _u16(bytes, local + 28);
@@ -299,10 +301,10 @@ void main() {
     var central = _centralOffsetForName(bytes, 'aes192_store.txt');
     final compSize = _u32(bytes, central + 20);
     bytes[dataOffset + compSize - 1] ^= 0x40;
-    var reader = ZipReader.decodeBytes(bytes);
+    var reader = await ZipReader.openBytes(bytes);
     await expectLater(
       reader.readBytes(
-        reader.entry('aes192_store.txt')!,
+        (await reader.findEntry('aes192_store.txt'))!,
         password: 'aes-password',
       ),
       throwsA(
@@ -317,17 +319,17 @@ void main() {
 
     // Deflate completion path also verifies HMAC tag.
     bytes = _decode(winZipAesFixtureBase64);
-    local = ZipReader.decodeBytes(
+    local = (await (await ZipReader.openBytes(
       bytes,
-    ).entry('aes128_deflate.txt')!.localHeaderOffset;
+    )).findEntry('aes128_deflate.txt'))!.localHeaderOffset;
     central = _centralOffsetForName(bytes, 'aes128_deflate.txt');
     final deflateDataOffset =
         local + 30 + _u16(bytes, local + 26) + _u16(bytes, local + 28);
     bytes[deflateDataOffset + _u32(bytes, central + 20) - 1] ^= 0x10;
-    reader = ZipReader.decodeBytes(bytes);
+    reader = await ZipReader.openBytes(bytes);
     await expectLater(
       reader.readBytes(
-        reader.entry('aes128_deflate.txt')!,
+        (await reader.findEntry('aes128_deflate.txt'))!,
         password: 'aes-password',
       ),
       throwsA(
@@ -342,19 +344,19 @@ void main() {
 
     // Tampered ciphertext also fails HMAC.
     bytes = _decode(winZipAesFixtureBase64);
-    local = ZipReader.decodeBytes(
+    local = (await (await ZipReader.openBytes(
       bytes,
-    ).entry('aes192_store.txt')!.localHeaderOffset;
+    )).findEntry('aes192_store.txt'))!.localHeaderOffset;
     bytes[local +
             30 +
             _u16(bytes, local + 26) +
             _u16(bytes, local + 28) +
             14] ^=
         0x01;
-    reader = ZipReader.decodeBytes(bytes);
+    reader = await ZipReader.openBytes(bytes);
     await expectLater(
       reader.readBytes(
-        reader.entry('aes192_store.txt')!,
+        (await reader.findEntry('aes192_store.txt'))!,
         password: 'aes-password',
       ),
       throwsA(isA<ZipException>()),
@@ -363,9 +365,9 @@ void main() {
 
     // Early close skips authentication.
     final corruptTag = _decode(winZipAesFixtureBase64);
-    final corruptLocal = ZipReader.decodeBytes(
+    final corruptLocal = (await (await ZipReader.openBytes(
       corruptTag,
-    ).entry('aes192_store.txt')!.localHeaderOffset;
+    )).findEntry('aes192_store.txt'))!.localHeaderOffset;
     final corruptData =
         corruptLocal +
         30 +
@@ -373,9 +375,9 @@ void main() {
         _u16(corruptTag, corruptLocal + 28);
     central = _centralOffsetForName(corruptTag, 'aes192_store.txt');
     corruptTag[corruptData + _u32(corruptTag, central + 20) - 1] ^= 0x02;
-    reader = ZipReader.decodeBytes(corruptTag);
+    reader = await ZipReader.openBytes(corruptTag);
     final earlySource = await reader.openRead(
-      reader.entry('aes192_store.txt')!,
+      (await reader.findEntry('aes192_store.txt'))!,
       password: 'aes-password',
     );
     final earlyBuffer = Buffer();
@@ -388,10 +390,10 @@ void main() {
     bytes = _decode(winZipAesFixtureBase64);
     central = _centralOffsetForName(bytes, 'aes128_deflate.txt');
     _putU32(bytes, central + 16, 0x12345678);
-    reader = ZipReader.decodeBytes(bytes);
+    reader = await ZipReader.openBytes(bytes);
     expect(
       await reader.readBytes(
-        reader.entry('aes128_deflate.txt')!,
+        (await reader.findEntry('aes128_deflate.txt'))!,
         password: 'aes-password',
       ),
       utf8.encode('aes 128 deflated payload ' * 200),
@@ -402,10 +404,10 @@ void main() {
     bytes = _decode(winZipAesFixtureBase64);
     central = _centralOffsetForName(bytes, 'aes192_store.txt');
     _putU32(bytes, central + 16, 0x12345678);
-    reader = ZipReader.decodeBytes(bytes);
+    reader = await ZipReader.openBytes(bytes);
     await expectLater(
       reader.readBytes(
-        reader.entry('aes192_store.txt')!,
+        (await reader.findEntry('aes192_store.txt'))!,
         password: 'aes-password',
       ),
       throwsA(
@@ -421,8 +423,10 @@ void main() {
     // Correct password reads the fixture. A colliding wrong password passes
     // the 2-byte verifier but still fails HMAC verification.
     bytes = _decode(winZipAesFixtureBase64);
-    reader = ZipReader.decodeBytes(bytes);
-    final collisionEntry = reader.entry('aes_verifier_collision.txt')!;
+    reader = await ZipReader.openBytes(bytes);
+    final collisionEntry = (await reader.findEntry(
+      'aes_verifier_collision.txt',
+    ))!;
     expect(
       await reader.readBytes(collisionEntry, password: 'aes-password'),
       utf8.encode('aes verifier collision payload'),
@@ -446,8 +450,8 @@ void main() {
     ) async {
       final bytes = _decode(winZipAesFixtureBase64);
       patch(bytes, _aesExtraStart(bytes, 'aes192_store.txt'));
-      final reader = ZipReader.decodeBytes(bytes);
-      final entry = reader.entry('aes192_store.txt')!;
+      final reader = await ZipReader.openBytes(bytes);
+      final entry = (await reader.findEntry('aes192_store.txt'))!;
       await expectLater(
         reader.readBytes(entry, password: 'aes-password'),
         throwsA(isA<ZipException>()),
@@ -466,8 +470,10 @@ void main() {
     await expectBadAes((b, extra) => _putU16(b, extra, 0x9902));
 
     // Structurally valid AES extra with an invalid payload length.
-    final badLength = ZipReader.decodeBytes(_decode(winZipAesFixtureBase64));
-    final badLengthEntry = badLength.entry('aes_bad_length.txt')!;
+    final badLength = await ZipReader.openBytes(
+      _decode(winZipAesFixtureBase64),
+    );
+    final badLengthEntry = (await badLength.findEntry('aes_bad_length.txt'))!;
     expect(badLengthEntry.isEncrypted, isTrue);
     expect(badLengthEntry.compression, isNull);
     await expectLater(
@@ -483,12 +489,12 @@ void main() {
     await badLength.close();
 
     // Duplicate AES extras in either directory are rejected.
-    final duplicateCentral = ZipReader.decodeBytes(
+    final duplicateCentral = await ZipReader.openBytes(
       _decode(winZipAesFixtureBase64),
     );
-    final duplicateCentralEntry = duplicateCentral.entry(
+    final duplicateCentralEntry = (await duplicateCentral.findEntry(
       'aes_duplicate_central_extra.txt',
-    )!;
+    ))!;
     expect(duplicateCentralEntry.isEncrypted, isTrue);
     expect(duplicateCentralEntry.compression, isNull);
     await expectLater(
@@ -506,12 +512,12 @@ void main() {
     );
     await duplicateCentral.close();
 
-    final duplicateLocal = ZipReader.decodeBytes(
+    final duplicateLocal = await ZipReader.openBytes(
       _decode(winZipAesFixtureBase64),
     );
     await expectLater(
       duplicateLocal.readBytes(
-        duplicateLocal.entry('aes_duplicate_local_extra.txt')!,
+        (await duplicateLocal.findEntry('aes_duplicate_local_extra.txt'))!,
         password: 'aes-password',
       ),
       throwsA(
@@ -536,8 +542,10 @@ void main() {
       _localExtraStart(unsupported, 'aes192_store.txt') + 9,
       12,
     );
-    final unsupportedReader = ZipReader.decodeBytes(unsupported);
-    final unsupportedEntry = unsupportedReader.entry('aes192_store.txt')!;
+    final unsupportedReader = await ZipReader.openBytes(unsupported);
+    final unsupportedEntry = (await unsupportedReader.findEntry(
+      'aes192_store.txt',
+    ))!;
     expect(unsupportedEntry.compression, isNull);
     await expectLater(
       unsupportedReader.readBytes(unsupportedEntry, password: 'aes-password'),
@@ -553,16 +561,16 @@ void main() {
 
     // Strong encryption without WinZip AES method 99 is rejected.
     final strong = _decode(zipCryptoFixtureBase64);
-    final local = ZipReader.decodeBytes(
+    final local = (await (await ZipReader.openBytes(
       strong,
-    ).entry('zc_store.txt')!.localHeaderOffset;
+    )).findEntry('zc_store.txt'))!.localHeaderOffset;
     final central = _centralOffsetForName(strong, 'zc_store.txt');
     _putU16(strong, local + 6, _u16(strong, local + 6) | 0x0040);
     _putU16(strong, central + 8, _u16(strong, central + 8) | 0x0040);
-    final strongReader = ZipReader.decodeBytes(strong);
+    final strongReader = await ZipReader.openBytes(strong);
     await expectLater(
       strongReader.readBytes(
-        strongReader.entry('zc_store.txt')!,
+        (await strongReader.findEntry('zc_store.txt'))!,
         password: 'zip-secret',
       ),
       throwsA(isA<ZipException>()),
@@ -576,10 +584,10 @@ void main() {
       'aes192_store.txt',
     );
     _putU32(truncated, truncatedCentral + 20, 5);
-    final truncatedReader = ZipReader.decodeBytes(truncated);
+    final truncatedReader = await ZipReader.openBytes(truncated);
     await expectLater(
       truncatedReader.readBytes(
-        truncatedReader.entry('aes192_store.txt')!,
+        (await truncatedReader.findEntry('aes192_store.txt'))!,
         password: 'aes-password',
       ),
       throwsA(
@@ -598,10 +606,10 @@ void main() {
       _centralOffsetForName(truncatedZc, 'zc_store.txt') + 20,
       11,
     );
-    final truncatedZcReader = ZipReader.decodeBytes(truncatedZc);
+    final truncatedZcReader = await ZipReader.openBytes(truncatedZc);
     await expectLater(
       truncatedZcReader.readBytes(
-        truncatedZcReader.entry('zc_store.txt')!,
+        (await truncatedZcReader.findEntry('zc_store.txt'))!,
         password: 'zip-secret',
       ),
       throwsA(
@@ -624,10 +632,10 @@ void main() {
     final uncompressedSize = _u32(truncatedCipher, truncatedCipherCentral + 24);
     _putU32(truncatedCipher, truncatedCipherCentral + 20, compressedSize - 1);
     _putU32(truncatedCipher, truncatedCipherCentral + 24, uncompressedSize - 1);
-    final truncatedCipherReader = ZipReader.decodeBytes(truncatedCipher);
+    final truncatedCipherReader = await ZipReader.openBytes(truncatedCipher);
     await expectLater(
       truncatedCipherReader.readBytes(
-        truncatedCipherReader.entry('aes192_store.txt')!,
+        (await truncatedCipherReader.findEntry('aes192_store.txt'))!,
         password: 'aes-password',
       ),
       throwsA(
@@ -647,10 +655,10 @@ void main() {
       final bytes = _decode(winZipAesFixtureBase64);
       final localExtra = _localExtraStart(bytes, 'aes192_store.txt');
       patch(bytes, localExtra);
-      final reader = ZipReader.decodeBytes(bytes);
+      final reader = await ZipReader.openBytes(bytes);
       await expectLater(
         reader.readBytes(
-          reader.entry('aes192_store.txt')!,
+          (await reader.findEntry('aes192_store.txt'))!,
           password: 'aes-password',
         ),
         throwsA(
@@ -679,10 +687,10 @@ void main() {
     final localMethod = _decode(zipCryptoFixtureBase64);
     final localMethodOffset = _localOffsetForName(localMethod, 'zc_store.txt');
     _putU16(localMethod, localMethodOffset + 8, 8);
-    final localMethodReader = ZipReader.decodeBytes(localMethod);
+    final localMethodReader = await ZipReader.openBytes(localMethod);
     await expectLater(
       localMethodReader.readBytes(
-        localMethodReader.entry('zc_store.txt')!,
+        (await localMethodReader.findEntry('zc_store.txt'))!,
         password: 'zip-secret',
       ),
       throwsA(
@@ -701,10 +709,10 @@ void main() {
       'aes192_store.txt',
     );
     _putU16(aesMethodMismatch, aesMethodLocal + 8, 0);
-    final aesMethodReader = ZipReader.decodeBytes(aesMethodMismatch);
+    final aesMethodReader = await ZipReader.openBytes(aesMethodMismatch);
     await expectLater(
       aesMethodReader.readBytes(
-        aesMethodReader.entry('aes192_store.txt')!,
+        (await aesMethodReader.findEntry('aes192_store.txt'))!,
         password: 'aes-password',
       ),
       throwsA(
@@ -727,10 +735,10 @@ void main() {
       descriptorLocal + 6,
       _u16(descriptorMismatch, descriptorLocal + 6) & ~0x0008,
     );
-    final descriptorReader = ZipReader.decodeBytes(descriptorMismatch);
+    final descriptorReader = await ZipReader.openBytes(descriptorMismatch);
     await expectLater(
       descriptorReader.readBytes(
-        descriptorReader.entry('zc_deflate.txt')!,
+        (await descriptorReader.findEntry('zc_deflate.txt'))!,
         password: 'zip-secret',
       ),
       throwsA(
@@ -747,10 +755,10 @@ void main() {
     final mismatch = _decode(zipCryptoFixtureBase64);
     final mismatchLocal = _localOffsetForName(mismatch, 'zc_store.txt');
     _putU16(mismatch, mismatchLocal + 6, 0);
-    final mismatchReader = ZipReader.decodeBytes(mismatch);
+    final mismatchReader = await ZipReader.openBytes(mismatch);
     await expectLater(
       mismatchReader.readBytes(
-        mismatchReader.entry('zc_store.txt')!,
+        (await mismatchReader.findEntry('zc_store.txt'))!,
         password: 'zip-secret',
       ),
       throwsA(isA<ZipException>()),
@@ -761,7 +769,7 @@ void main() {
   test(
     'ZipRewriter and ZipStreamReader still reject encrypted entries',
     () async {
-      final reader = ZipReader.decodeBytes(_decode(winZipAesFixtureBase64));
+      final reader = await ZipReader.openBytes(_decode(winZipAesFixtureBase64));
       final rewriter = ZipRewriter(reader, _NullSink());
       await expectLater(rewriter.copyAll(), throwsA(isA<ZipException>()));
       await rewriter.close();
@@ -776,7 +784,7 @@ void main() {
   );
 
   test('supports encrypted entries across multi-disk parts', () async {
-    final zcFixture = buildMultiDiskZip(
+    final zcFixture = await buildMultiDiskZip(
       sourceArchive: _decode(zipCryptoFixtureBase64),
       partCount: 2,
       splitDataEntries: const <int>{0},
@@ -787,14 +795,14 @@ void main() {
     ]);
     expect(
       await zcReader.readBytes(
-        zcReader.entry('zc_store.txt')!,
+        (await zcReader.findEntry('zc_store.txt'))!,
         password: 'zip-secret',
       ),
       utf8.encode('zipcrypto stored payload' * 20),
     );
     await zcReader.close();
 
-    final aesFixture = buildMultiDiskZip(
+    final aesFixture = await buildMultiDiskZip(
       sourceArchive: _decode(winZipAesFixtureBase64),
       partCount: 2,
       splitDataEntries: const <int>{0},
@@ -805,7 +813,7 @@ void main() {
     ]);
     expect(
       await aesReader.readBytes(
-        aesReader.entry('aes128_deflate.txt')!,
+        (await aesReader.findEntry('aes128_deflate.txt'))!,
         password: 'aes-password',
       ),
       utf8.encode('aes 128 deflated payload ' * 200),

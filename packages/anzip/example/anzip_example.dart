@@ -21,9 +21,9 @@ Future<void> main() async {
   ]);
 
   // Parse the central directory and stream each file entry.
-  final reader = ZipReader.decodeBytes(archiveBytes);
+  final reader = await ZipReader.openBytes(archiveBytes);
   print('Archive comment: ${reader.comment}');
-  for (final entry in reader.entries) {
+  for (final entry in (await reader.readEntries())) {
     if (entry.isDirectory) {
       print('${entry.name} (directory)');
       continue;
@@ -39,8 +39,10 @@ Future<void> main() async {
   await reader.close();
 
   // Read a single entry's bytes directly after verification.
-  final reader2 = ZipReader.decodeBytes(archiveBytes);
-  final bytes = await reader2.readBytes(reader2.entry('hello.txt')!);
+  final reader2 = await ZipReader.openBytes(archiveBytes);
+  final bytes = await reader2.readBytes(
+    (await reader2.findEntry('hello.txt'))!,
+  );
   print('hello.txt (verified): ${utf8.decode(bytes).trim()}');
   await reader2.close();
 }
