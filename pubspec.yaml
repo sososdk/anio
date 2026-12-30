@@ -12,9 +12,10 @@ dev_dependencies:
   melos: ^8.11.1
 
 melos:
+  repository: https://github.com/sososdk/anio
   command:
     version:
       mode: independent
-      branch: main
+      branch: master
     publish:
       dryRun: true

@@ -1,7 +1,9 @@
 name: anepub
 description: Pure Dart EPUB 2/3 reader and writer with VersOne.Epub-style schema parsing, navigation, content collections, lazy/eager reading, and EPUB generation.
 version: 2.0.0
-# repository: https://github.com/<owner>/anio  # TODO: fill in before publishing
+homepage: https://github.com/sososdk/anio/tree/master/packages/anepub
+repository: https://github.com/sososdk/anio
+issue_tracker: https://github.com/sososdk/anio/issues
 
 environment:
   sdk: ^3.12.0

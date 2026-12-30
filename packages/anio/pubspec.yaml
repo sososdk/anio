@@ -1,7 +1,9 @@
 name: anio
 description: A pure Dart I/O library with immutable byte strings, a segmented byte buffer, buffered synchronous and asynchronous sources and sinks, stream adapters, and incremental hashing.
 version: 3.1.0
-# repository: https://github.com/<owner>/anio  # TODO: fill in before publishing
+homepage: https://github.com/sososdk/anio/tree/master/packages/anio
+repository: https://github.com/sososdk/anio
+issue_tracker: https://github.com/sososdk/anio/issues
 resolution: workspace
 
 environment:

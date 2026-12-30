@@ -51,6 +51,34 @@ dart run melos test
 dart pub -C packages/anio_example publish --dry-run
 ```
 
+## Publishing
+
+Each package pubspec declares `homepage`, `repository`
+(`https://github.com/sososdk/anio`), and `issue_tracker` links to GitHub.
+
+Publishing is automated by `.github/workflows/publish.yml` using pub.dev
+OIDC automated publishing. The workflow runs when a `<package>-v<version>` tag
+is pushed (for example `anio-v3.1.0`), verifies the tag matches the package
+name and `pubspec.yaml` version, runs analysis and tests for that package, and
+publishes only that package to pub.dev.
+
+One-time setup on pub.dev: for each package, open its admin page and enable
+**Automated publishing** with GitHub repository `sososdk/anio` and tag pattern
+`<package>-v*` (for example `anio-v*`). The workflow uses `id-token: write`;
+no pub.dev token secret is required.
+
+To cut a release from `master`:
+
+```bash
+dart run melos version
+git push --follow-tags
+```
+
+For the first release of all packages, push tags in dependency order
+(`anio`, `anzip`, `anfs`, `disk_cache`, `disk_cache_manager`, `anepub`,
+`anio_example`) so each dependency is available on pub.dev before its
+dependents are published.
+
 ## Adding a package
 
 1. Create the package under `packages/<name>/` (automatically picked up by `packages/*`).
