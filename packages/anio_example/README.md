@@ -1,5 +1,7 @@
 # anio_example
 
+Note: `anio_example` is not published to pub.dev (`publish_to: none`).
+
 Example pure Dart package used to verify the Anio workspace setup.
 
 ## Usage

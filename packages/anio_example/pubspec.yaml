@@ -4,6 +4,7 @@ version: 0.1.0
 homepage: https://github.com/sososdk/anio/tree/master/packages/anio_example
 repository: https://github.com/sososdk/anio
 issue_tracker: https://github.com/sososdk/anio/issues
+publish_to: none
 resolution: workspace
 
 environment:

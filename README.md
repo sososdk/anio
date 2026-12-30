@@ -61,11 +61,11 @@ OIDC automated publishing. The workflow runs when a `<package>-v<version>` tag
 is pushed (for example `anio-v3.1.0`), verifies the tag matches the package
 name and `pubspec.yaml` version, runs analysis and tests for that package, and
 publishes only that package to pub.dev. Packages with `publish_to: none` are
-skipped; **`anepub` is not published to pub.dev** (`publish_to: none`) and
-Melos also skips it during publish.
+skipped; **`anepub` and `anio_example` are not published to pub.dev**
+(`publish_to: none`) and Melos also skips them during publish.
 
 One-time setup on pub.dev: for each package that already exists on pub.dev
-(excluding `anepub`), open `pub.dev/packages/<package>/admin` and enable
+(excluding `anepub` and `anio_example`), open `pub.dev/packages/<package>/admin` and enable
 **Automated publishing** with GitHub repository `sososdk/anio` and tag pattern
 `<package>-v{{version}}` (for example `anio-v{{version}}`). The `{{version}}`
 placeholder is required by pub.dev. A package that has never been published
@@ -77,7 +77,7 @@ required.
 
 To release versions already written in `pubspec.yaml`, create and push matching
 `<package>-v<version>` tags in dependency order (`anio`, `anzip`, `anfs`,
-`disk_cache`, `disk_cache_manager`, optional `anio_example`):
+`disk_cache`, `disk_cache_manager`):
 
 ```bash
 # Example for anio; repeat for each package tag
