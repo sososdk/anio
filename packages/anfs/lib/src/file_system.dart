@@ -485,31 +485,38 @@ final class FsShimFileSystem implements FileSystem {
         .where((segment) => segment.isNotEmpty)
         .toList();
     var index = 0;
+    bool isFinalSegment() {
+      for (var i = index; i < pending.length; i++) {
+        final rest = pending[i];
+        if (rest.isNotEmpty && rest != '.') return false;
+      }
+      return true;
+    }
+
     var hops = 0;
+    var currentIsDirectory = true;
     while (index < pending.length) {
       final segment = pending[index++];
       if (segment.isEmpty || segment == '.') continue;
       if (segment == '..') {
+        if (!currentIsDirectory) {
+          throw _notADirectory(Path.parse(current, context: context));
+        }
         if (!context.equals(current, root)) {
           current = context.dirname(current);
         }
         continue;
       }
+      if (!currentIsDirectory) {
+        throw _notADirectory(Path.parse(current, context: context));
+      }
       final candidate = context.join(current, segment);
       final type = await delegate.type(candidate, followLinks: false);
+      final isFinal = isFinalSegment();
       if (type == fs.FileSystemEntityType.notFound) {
-        var result = candidate;
-        while (index < pending.length) {
-          final rest = pending[index++];
-          if (rest == '..') {
-            if (!context.equals(result, root)) result = context.dirname(result);
-          } else if (rest.isNotEmpty && rest != '.') {
-            result = context.join(result, rest);
-          }
-        }
-        return context.normalize(result);
+        if (isFinal) return context.normalize(candidate);
+        throw _notFound(Path.parse(candidate, context: context));
       }
-      final isFinal = index == pending.length;
       if (type == fs.FileSystemEntityType.link &&
           (followFinalLink || !isFinal)) {
         if (++hops > 40) {
@@ -523,6 +530,7 @@ final class FsShimFileSystem implements FileSystem {
         if (context.isAbsolute(linkTarget)) {
           final targetRoot = context.rootPrefix(linkTarget);
           current = targetRoot;
+          currentIsDirectory = true;
           targetSegments = context.split(
             linkTarget.substring(targetRoot.length),
           );
@@ -533,7 +541,12 @@ final class FsShimFileSystem implements FileSystem {
         index = 0;
         continue;
       }
+      if (isFinal) return context.normalize(candidate);
+      if (type != fs.FileSystemEntityType.directory) {
+        throw _notADirectory(Path.parse(candidate, context: context));
+      }
       current = candidate;
+      currentIsDirectory = true;
     }
     return context.normalize(current);
   }

@@ -340,6 +340,35 @@ void main() {
     },
   );
 
+  test(
+    'symlink targets with missing or non-directory components fail',
+    () async {
+      final raw = fs_memory.newFileSystemMemory();
+      final localFs = FileSystem.of(raw);
+      Path p(String value) => Path.parse(value, context: localFs.path);
+      await localFs.createDirectories(p('/a'));
+      await localFs.write(p('/a/target.txt'), (s) => s.writeString('keep-a'));
+      await localFs.write(p('/b.txt'), (s) => s.writeString('keep-b'));
+      await localFs.write(p('/file'), (s) => s.writeString('regular'));
+      await raw.link('/alias-missing').create('/a/missing/..');
+      await raw.link('/alias-file').create('/file/..');
+
+      await expectLater(
+        localFs.atomicMove(p('/b.txt'), p('/alias-missing/target.txt')),
+        throwsA(isA<FileSystemException>()),
+      );
+      await expectLater(
+        localFs.atomicMove(p('/b.txt'), p('/alias-file/target.txt')),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(
+        await localFs.read(p('/a/target.txt'), (s) => s.readString()),
+        'keep-a',
+      );
+      expect(await localFs.read(p('/b.txt'), (s) => s.readString()), 'keep-b');
+    },
+  );
+
   test('checks aliases through symbolic-link parent directories', () async {
     final dir = path('/books');
     final file = dir / 'x.txt';

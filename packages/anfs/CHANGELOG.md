@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Fixed `atomicMove` guards so moves through symbolic-link parent directories cannot bypass same-path and ancestor checks (which could previously delete the target directory or source before a failed rename). Moving a path through a symlink directory alias now operates on the resolved path. Symlink target `..` segments are resolved after preceding symlink components (POSIX semantics), and link loops fail instead of falling back to an unresolved path.
+- Fixed `atomicMove` guards so moves through symbolic-link parent directories cannot bypass same-path and ancestor checks (which could previously delete the target directory or source before a failed rename). Moving a path through a symlink directory alias now operates on the resolved path. Symlink target `..` segments are resolved after preceding symlink components (POSIX semantics), missing or non-directory intermediate components fail instead of being lexically folded, and link loops fail instead of falling back to an unresolved path.
 - Improved `copy` same-file detection for source symlinks and symlink-directory aliases, and hardened ZIP random-access range checks against integer overflow.
 
 ## 0.9.0
