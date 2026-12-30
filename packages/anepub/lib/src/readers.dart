@@ -698,6 +698,7 @@ EpubManifest _parseManifest(
       EpubManifestItem(
         id: id,
         href: href,
+        rawHref: rawHref,
         mediaType: mediaType,
         mediaOverlay: _trimOrNull(_attr(itemElement, 'media-overlay')),
         requiredNamespace: _trimOrNull(
@@ -787,6 +788,7 @@ EpubGuide _parseGuide(XmlElement guideElement, PackageReaderOptions options) {
         type: type,
         title: _trimOrNull(_attr(reference, 'title')),
         href: _combineDecodedHref(decoded.path, decoded.anchor),
+        rawHref: rawHref,
         hrefPath: decoded.path,
         anchor: decoded.anchor,
       ),
@@ -1600,6 +1602,9 @@ EpubContentRef _buildContentRefs(
   for (final item in schema.package.manifest.items) {
     final href = item.href;
     final local = _isLocalPath(href);
+    final remoteUrl = item.rawHref != null && !_isLocalPath(item.rawHref!)
+        ? item.rawHref!
+        : href;
     final contentType = _contentTypeFromMimeType(item.mediaType);
     final isText = _isTextContentType(contentType);
     final isNav = item.properties.contains(EpubManifestProperty.nav);
@@ -1675,7 +1680,7 @@ EpubContentRef _buildContentRefs(
           key: href,
           contentType: contentType,
           contentMimeType: item.mediaType,
-          url: href,
+          url: remoteUrl,
           downloader: options.remoteContentDownloader,
         );
         allRemote.add(ref);
@@ -1695,7 +1700,7 @@ EpubContentRef _buildContentRefs(
           key: href,
           contentType: contentType,
           contentMimeType: item.mediaType,
-          url: href,
+          url: remoteUrl,
           downloader: options.remoteContentDownloader,
         );
         allRemote.add(ref);

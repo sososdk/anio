@@ -145,6 +145,103 @@ void main() {
     expect(creators[1].fileAs, 'B, B');
   });
 
+  test(
+    'generated navigation and manifest item IDs avoid all OPF IDs',
+    () async {
+      for (final version in [EpubVersion.epub3, EpubVersion.epub2]) {
+        final builder =
+            EpubBookBuilder(
+                version: version,
+                title: 'IDs',
+                authors: const ['A'],
+              )
+              ..addMeta(
+                name: 'custom',
+                id: version.isEpub3 ? 'nav' : 'ncx',
+                content: 'x',
+              )
+              ..addMeta(name: 'other', id: 'item-1', content: 'y')
+              ..addChapter(EpubChapter(title: 'C', content: '<p>x</p>'));
+        final base = builder.build();
+        final extra = EpubLocalTextContentFile(
+          key: 'extra.xhtml',
+          contentType: EpubContentType.xhtml11,
+          contentMimeType: 'application/xhtml+xml',
+          filePath: 'OEBPS/extra.xhtml',
+          content: '<p>extra</p>',
+        );
+        final book = EpubBook(
+          title: base.title,
+          author: base.author,
+          authorList: base.authorList,
+          description: base.description,
+          coverImage: base.coverImage,
+          readingOrder: base.readingOrder,
+          navigation: base.navigation,
+          schema: base.schema,
+          content: EpubContent(
+            navigationHtmlFile: base.content.navigationHtmlFile,
+            html: EpubContentCollection(
+              local: [...base.content.html.local, extra],
+            ),
+            allFiles: EpubContentCollection(
+              local: [...base.content.allFiles.local, extra],
+            ),
+          ),
+        );
+
+        final bytes = await EpubWriter.writeBook(book);
+        final zip = ZipReader.decodeBytes(bytes);
+        final opfBytes = await zip.readBytes(zip.entry('OEBPS/content.opf')!);
+        await zip.close();
+        final document = XmlDocument.parse(utf8.decode(opfBytes));
+        final elements = document.descendants.whereType<XmlElement>().toList();
+        final ids = elements
+            .map((element) => element.getAttribute('id'))
+            .whereType<String>()
+            .toList();
+        expect(ids.toSet().length, ids.length);
+        final manifestIds = elements
+            .where((element) => element.name.local == 'item')
+            .map((element) => element.getAttribute('id'))
+            .toSet();
+        expect(manifestIds, contains(version.isEpub3 ? 'nav-1' : 'ncx-1'));
+        expect(manifestIds, contains('item-1-1'));
+      }
+    },
+  );
+
+  test('remote manifest and guide URIs are preserved on repack', () async {
+    const remoteHref = 'https://example.com/remote%20style.css?x=%2523';
+    const guideHref = 'https://example.com/guide%20page.xhtml#sec%2523';
+    final opf = epub3Opf
+        .replaceFirst(
+          'href="https://example.com/remote.css"',
+          'href="$remoteHref"',
+        )
+        .replaceFirst(
+          '<guide>',
+          '<guide>\n    <reference type="text" title="Remote" href="$guideHref"/>',
+        );
+    final original = await EpubReader.readBook(epub3With(opf: opf));
+    expect(original.content.css.remote.single.url, remoteHref);
+    expect(
+      original.schema.package.guide!.items
+          .firstWhere((item) => item.type == 'text')
+          .href,
+      'https://example.com/guide page.xhtml#sec%23',
+    );
+
+    final written = await EpubWriter.writeBook(original);
+    final zip = ZipReader.decodeBytes(written);
+    final opfText = utf8.decode(
+      await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+    );
+    await zip.close();
+    expect(opfText, contains('href="$remoteHref"'));
+    expect(opfText, contains('href="$guideHref"'));
+  });
+
   test('unknown property and relationship tokens survive repacking', () async {
     const opf = '''<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">

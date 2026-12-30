@@ -875,6 +875,7 @@ class EpubManifestItem {
     required this.id,
     required this.href,
     required this.mediaType,
+    this.rawHref,
     this.mediaOverlay,
     this.requiredNamespace,
     this.requiredModules,
@@ -889,6 +890,12 @@ class EpubManifestItem {
 
   /// Manifest item href.
   final String href;
+
+  /// Original raw `href` attribute when parsed from OPF, if available.
+  ///
+  /// Used to preserve the exact remote URI when writing; local hrefs are
+  /// re-encoded from [href].
+  final String? rawHref;
 
   /// MIME media type.
   final String mediaType;
@@ -984,6 +991,7 @@ class EpubGuideReference {
     required this.type,
     this.title,
     required this.href,
+    this.rawHref,
     this.hrefPath,
     this.anchor,
   });
@@ -996,6 +1004,12 @@ class EpubGuideReference {
 
   /// Target href (decoded path and fragment when parsed).
   final String href;
+
+  /// Original raw `href` attribute when parsed from OPF, if available.
+  ///
+  /// Used to preserve the exact remote URI when writing; local hrefs are
+  /// re-encoded from [hrefPath] and [anchor].
+  final String? rawHref;
 
   /// Decoded target path without fragment, when parsed from OPF.
   final String? hrefPath;

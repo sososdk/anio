@@ -117,8 +117,10 @@ the navigation document or NCX is regenerated from `book.navigation`.
   guide references, and EPUB 3 navigation anchor hrefs are split into path and
   fragment at `#` *before* percent-decoding each part, so `%23` inside a file
   name is not confused with an anchor separator. Archive lookups also tolerate
-  percent-encoded ZIP entry names. Remote SMIL manifest items are not loaded as
-  local SMIL files (they remain listed in remote content collections).
+  percent-encoded ZIP entry names. Remote manifest and guide hrefs retain their
+  original raw URI for writing and remote content references, while the parsed
+  `href` remains decoded. Remote SMIL manifest items are not loaded as local
+  SMIL files (they remain listed in remote content collections).
 - `EpubReaderOptions.remoteContentDownloader` is the cross-platform
   replacement for VersOne's `ContentDownloaderOptions`. When it is `null`,
   remote files are still listed in `content.*.remote` but reading them throws
@@ -136,7 +138,8 @@ the navigation document or NCX is regenerated from `book.navigation`.
   parsing. EPUB 3 refinements (`file-as`, `role`, `event`, `identifier-type`)
   are emitted as `<meta refines>` elements and deduplicated when repacking,
   `manifest@id` is preserved, unrecognized property/`rel` tokens are retained,
-  and auto-generated metadata IDs avoid all explicit IDs in the package.
+  and auto-generated manifest and metadata IDs avoid all explicit IDs in the
+  package.
 - Exception types mirror VersOne.Epub: `EpubContainerException` for container
   and package file/XML errors, `EpubPackageException` for OPF structure
   errors, `Epub2NcxException`, `Epub3NavException`, `EpubSmilException`,

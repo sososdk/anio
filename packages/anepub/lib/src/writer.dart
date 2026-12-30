@@ -136,7 +136,56 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
   }
 
   final manifestItems = <EpubManifestItem>[...package.manifest.items];
-  final usedIds = <String>{for (final item in manifestItems) item.id};
+  final documentIds = <String>{
+    for (final item in manifestItems) item.id,
+    for (final itemRef in package.spine.items)
+      if (itemRef.id != null) itemRef.id!,
+    if (package.id != null) package.id!,
+    if (package.manifest.id != null) package.manifest.id!,
+    if (package.spine.id != null) package.spine.id!,
+  };
+  void collectMetadataIds(EpubMetadata target) {
+    void addAllIds(Iterable<String?> ids) {
+      for (final id in ids) {
+        if (id != null) documentIds.add(id);
+      }
+    }
+
+    addAllIds(target.titles.map((item) => item.id));
+    addAllIds(target.creators.map((item) => item.id));
+    addAllIds(target.contributors.map((item) => item.id));
+    addAllIds(target.subjects.map((item) => item.id));
+    addAllIds(target.descriptions.map((item) => item.id));
+    addAllIds(target.publishers.map((item) => item.id));
+    addAllIds(target.dates.map((item) => item.id));
+    addAllIds(target.types.map((item) => item.id));
+    addAllIds(target.formats.map((item) => item.id));
+    addAllIds(target.identifiers.map((item) => item.id));
+    addAllIds(target.sources.map((item) => item.id));
+    addAllIds(target.languages.map((item) => item.id));
+    addAllIds(target.relations.map((item) => item.id));
+    addAllIds(target.coverages.map((item) => item.id));
+    addAllIds(target.rights.map((item) => item.id));
+    addAllIds(target.metaItems.map((item) => item.id));
+    addAllIds(target.links.map((item) => item.id));
+  }
+
+  void collectCollectionIds(EpubCollection collection) {
+    if (collection.id != null) documentIds.add(collection.id!);
+    if (collection.metadata != null) collectMetadataIds(collection.metadata!);
+    for (final link in collection.links) {
+      if (link.id != null) documentIds.add(link.id!);
+    }
+    for (final child in collection.nestedCollections) {
+      collectCollectionIds(child);
+    }
+  }
+
+  collectMetadataIds(metadata);
+  for (final collection in package.collections) {
+    collectCollectionIds(collection);
+  }
+  final usedIds = documentIds;
   final usedHrefs = <String>{
     for (final item in manifestItems) item.href,
     for (final path in files.keys) _relativePath(contentDir, path),
@@ -280,6 +329,7 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
         manifestItems[index] = EpubManifestItem(
           id: existing.id,
           href: existing.href,
+          rawHref: existing.rawHref,
           mediaType: existing.mediaType,
           mediaOverlay: existing.mediaOverlay,
           requiredNamespace: existing.requiredNamespace,
@@ -340,54 +390,8 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
     }
   }
 
-  final documentIds = <String>{
-    for (final item in manifestItems) item.id,
-    for (final itemRef in spineItems)
-      if (itemRef.id != null) itemRef.id!,
-    if (package.id != null) package.id!,
-    if (package.manifest.id != null) package.manifest.id!,
-    if (package.spine.id != null) package.spine.id!,
-  };
-  void collectMetadataIds(EpubMetadata target) {
-    void addAllIds(Iterable<String?> ids) {
-      for (final id in ids) {
-        if (id != null) documentIds.add(id);
-      }
-    }
-
-    addAllIds(target.titles.map((item) => item.id));
-    addAllIds(target.creators.map((item) => item.id));
-    addAllIds(target.contributors.map((item) => item.id));
-    addAllIds(target.subjects.map((item) => item.id));
-    addAllIds(target.descriptions.map((item) => item.id));
-    addAllIds(target.publishers.map((item) => item.id));
-    addAllIds(target.dates.map((item) => item.id));
-    addAllIds(target.types.map((item) => item.id));
-    addAllIds(target.formats.map((item) => item.id));
-    addAllIds(target.identifiers.map((item) => item.id));
-    addAllIds(target.sources.map((item) => item.id));
-    addAllIds(target.languages.map((item) => item.id));
-    addAllIds(target.relations.map((item) => item.id));
-    addAllIds(target.coverages.map((item) => item.id));
-    addAllIds(target.rights.map((item) => item.id));
-    addAllIds(target.metaItems.map((item) => item.id));
-    addAllIds(target.links.map((item) => item.id));
-  }
-
-  void collectCollectionIds(EpubCollection collection) {
-    if (collection.id != null) documentIds.add(collection.id!);
-    if (collection.metadata != null) collectMetadataIds(collection.metadata!);
-    for (final link in collection.links) {
-      if (link.id != null) documentIds.add(link.id!);
-    }
-    for (final child in collection.nestedCollections) {
-      collectCollectionIds(child);
-    }
-  }
-
-  collectMetadataIds(metadata);
-  for (final collection in package.collections) {
-    collectCollectionIds(collection);
+  for (final itemRef in spineItems) {
+    if (itemRef.id != null) documentIds.add(itemRef.id!);
   }
 
   final primaryIdentifierId = _primaryIdentifierId(package, documentIds);
@@ -536,11 +540,17 @@ String _encodePathWithAnchor(String path, String? anchor) {
   }
 }
 
-String _encodeManifestHref(String href) =>
-    _isLocalPath(href) ? _encodePath(href) : href;
+String _encodeManifestHref(EpubManifestItem item) {
+  if (_isLocalPath(item.href)) return _encodePath(item.href);
+  final raw = item.rawHref;
+  return raw != null && !_isLocalPath(raw) ? raw : item.href;
+}
 
 String _encodeGuideHref(EpubGuideReference reference) {
-  if (!_isLocalPath(reference.href)) return reference.href;
+  if (!_isLocalPath(reference.href)) {
+    final raw = reference.rawHref;
+    return raw != null && !_isLocalPath(raw) ? raw : reference.href;
+  }
   if (reference.hrefPath != null) {
     return _encodePathWithAnchor(reference.hrefPath!, reference.anchor);
   }
@@ -918,7 +928,7 @@ String _buildManifestXml(List<EpubManifestItem> items) {
     ]);
     buffer.write(
       '    <item id="${_escapeXmlAttribute(item.id)}" '
-      'href="${_escapeXmlAttribute(_encodeManifestHref(item.href))}" '
+      'href="${_escapeXmlAttribute(_encodeManifestHref(item))}" '
       'media-type="${_escapeXmlAttribute(item.mediaType)}"'
       '${item.mediaOverlay == null ? '' : ' media-overlay="${_escapeXmlAttribute(item.mediaOverlay!)}"'}'
       '${item.requiredNamespace == null ? '' : ' required-namespace="${_escapeXmlAttribute(item.requiredNamespace!)}"'}'
