@@ -90,8 +90,14 @@ Melos to bump versions, changelogs, and tags:
 
 ```bash
 dart run melos version
-git push --follow-tags
+git push origin master
+# Push release tags individually (or at most 3 tags per push):
+git push origin <package>-v<version>
 ```
+
+Do not push more than three tags in one `git push` command: GitHub does not
+create `push` events for tag batches larger than three, so workflows would not
+trigger.
 
 ## Adding a package
 
