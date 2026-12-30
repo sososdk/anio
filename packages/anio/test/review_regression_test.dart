@@ -13,7 +13,10 @@ final class _FailFirstSink implements Sink {
 
   @override
   void write(Buffer data, int byteCount) {
-    if (fail) throw StateError('rejected');
+    if (fail) {
+      fail = false;
+      throw StateError('rejected');
+    }
     out.write(data, byteCount);
   }
 
@@ -33,7 +36,10 @@ final class _FailFirstAsyncSink implements AsyncSink {
 
   @override
   Future<void> write(Buffer source, int byteCount) async {
-    if (fail) throw StateError('rejected');
+    if (fail) {
+      fail = false;
+      throw StateError('rejected');
+    }
     out.write(source, byteCount);
   }
 
@@ -44,6 +50,29 @@ final class _FailFirstAsyncSink implements AsyncSink {
   Future<void> close() async {
     closeCount++;
   }
+}
+
+final class _TailCipherEngine implements CipherEngine {
+  _TailCipherEngine(this.tail);
+
+  final Uint8List tail;
+  bool _finished = false;
+
+  @override
+  Uint8List update(Uint8List input, [int offset = 0, int? length]) {
+    if (_finished) throw StateError('finished');
+    return Uint8List(0);
+  }
+
+  @override
+  Uint8List finish() {
+    if (_finished) throw StateError('finished');
+    _finished = true;
+    return tail;
+  }
+
+  @override
+  void dispose() {}
 }
 
 final class _StrictFrameSource implements Source {
@@ -336,6 +365,17 @@ void main() {
       expect(gzipSink.close, throwsStateError);
       expect(gzipTarget.out.length, 0);
       expect(gzipTarget.closeCount, 1);
+
+      final cipherTarget = _FailFirstSink();
+      final cipherSink = CipherSink(
+        cipherTarget,
+        _TailCipherEngine(Uint8List(16 * 1024)),
+      );
+      final cipherInput = Buffer()..writeBytes(Uint8List(16));
+      cipherSink.write(cipherInput, cipherInput.length);
+      expect(cipherSink.close, throwsStateError);
+      expect(cipherTarget.out.length, 0);
+      expect(cipherTarget.closeCount, 1);
     });
 
     test('async close-tail downstream write failure is not resent', () async {
@@ -354,6 +394,17 @@ void main() {
       await expectLater(gzipSink.close(), throwsStateError);
       expect(gzipTarget.out.length, 0);
       expect(gzipTarget.closeCount, 1);
+
+      final cipherTarget = _FailFirstAsyncSink();
+      final cipherSink = AsyncCipherSink(
+        cipherTarget,
+        _TailCipherEngine(Uint8List(16 * 1024)),
+      );
+      final cipherInput = Buffer()..writeBytes(Uint8List(16));
+      await cipherSink.write(cipherInput, cipherInput.length);
+      await expectLater(cipherSink.close(), throwsStateError);
+      expect(cipherTarget.out.length, 0);
+      expect(cipherTarget.closeCount, 1);
     });
 
     test('async failed close does not resend rejected output', () async {
