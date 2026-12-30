@@ -70,7 +70,9 @@ One-time setup on pub.dev: for each package that already exists on pub.dev
 `<package>-v{{version}}` (for example `anio-v{{version}}`). The `{{version}}`
 placeholder is required by pub.dev. A package that has never been published
 must be published manually once before its admin page can enable automated
-publishing. The workflow uses `id-token: write`; no pub.dev token secret is
+publishing. The workflow skips packages with `publish_to: none` and versions
+already present on pub.dev, so pushing release tags after a manual publish is
+also safe. The workflow uses `id-token: write`; no pub.dev token secret is
 required.
 
 To release versions already written in `pubspec.yaml`, create and push matching

@@ -58,20 +58,31 @@ jobs:
           echo "name=$package" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Install workspace dependencies
+      - name: Check if version is already on pub.dev
         if: ${{ steps.package.outputs.skip != 'true' }}
+        id: published
+        run: |
+          code="$(curl -sS -o /dev/null -w '%{http_code}' "https://pub.dev/api/packages/${{ steps.package.outputs.name }}/versions/${{ steps.package.outputs.version }}")"
+          if [[ "$code" == "200" ]]; then
+            echo "value=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install workspace dependencies
+        if: ${{ steps.package.outputs.skip != 'true' && steps.published.outputs.value != 'true' }}
         run: dart pub get
 
       - name: Analyze package
-        if: ${{ steps.package.outputs.skip != 'true' }}
+        if: ${{ steps.package.outputs.skip != 'true' && steps.published.outputs.value != 'true' }}
         run: dart analyze packages/${{ steps.package.outputs.name }} --fatal-infos --fatal-warnings
 
       - name: Test package
-        if: ${{ steps.package.outputs.skip != 'true' }}
+        if: ${{ steps.package.outputs.skip != 'true' && steps.published.outputs.value != 'true' }}
         working-directory: packages/${{ steps.package.outputs.name }}
         run: dart test
 
       - name: Publish to pub.dev
-        if: ${{ steps.package.outputs.skip != 'true' }}
+        if: ${{ steps.package.outputs.skip != 'true' && steps.published.outputs.value != 'true' }}
         working-directory: packages/${{ steps.package.outputs.name }}
         run: dart pub publish --force
