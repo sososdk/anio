@@ -64,21 +64,32 @@ publishes only that package to pub.dev. Packages with `publish_to: none` are
 skipped; **`anepub` is not published to pub.dev** (`publish_to: none`) and
 Melos also skips it during publish.
 
-One-time setup on pub.dev: for each published package (excluding `anepub`),
-open its admin page and enable **Automated publishing** with GitHub repository
-`sososdk/anio` and tag pattern `<package>-v*` (for example `anio-v*`).
-The workflow uses `id-token: write`; no pub.dev token secret is required.
+One-time setup on pub.dev: for each package that already exists on pub.dev
+(excluding `anepub`), open `pub.dev/packages/<package>/admin` and enable
+**Automated publishing** with GitHub repository `sososdk/anio` and tag pattern
+`<package>-v{{version}}` (for example `anio-v{{version}}`). The `{{version}}`
+placeholder is required by pub.dev. A package that has never been published
+must be published manually once before its admin page can enable automated
+publishing. The workflow uses `id-token: write`; no pub.dev token secret is
+required.
 
-To cut a release from `master`:
+To release versions already written in `pubspec.yaml`, create and push matching
+`<package>-v<version>` tags in dependency order (`anio`, `anzip`, `anfs`,
+`disk_cache`, `disk_cache_manager`, optional `anio_example`):
+
+```bash
+# Example for anio; repeat for each package tag
+git tag anio-v3.1.0
+git push origin anio-v3.1.0
+```
+
+After baseline release tags exist, later Conventional Commit releases can use
+Melos to bump versions, changelogs, and tags:
 
 ```bash
 dart run melos version
 git push --follow-tags
 ```
-
-For the first release of all published packages, push tags in dependency order
-(`anio`, `anzip`, `anfs`, `disk_cache`, `disk_cache_manager`) so each dependency
-is available on pub.dev before its dependents are published.
 
 ## Adding a package
 
