@@ -138,8 +138,8 @@ the navigation document or NCX is regenerated from `book.navigation`.
   parsing. EPUB 3 refinements (`file-as`, `role`, `event`, `identifier-type`)
   are emitted as `<meta refines>` elements and deduplicated when repacking,
   `manifest@id` is preserved, unrecognized property/`rel` tokens are retained,
-  and auto-generated manifest and metadata IDs avoid all explicit IDs in the
-  package.
+  and auto-generated manifest, builder, and metadata IDs avoid all explicit IDs
+  in the package. Remote covers are matched by their original raw remote URI.
 - Exception types mirror VersOne.Epub: `EpubContainerException` for container
   and package file/XML errors, `EpubPackageException` for OPF structure
   errors, `Epub2NcxException`, `Epub3NavException`, `EpubSmilException`,

@@ -242,6 +242,127 @@ void main() {
     expect(opfText, contains('href="$guideHref"'));
   });
 
+  test(
+    'remote covers with encoded URIs are recognized and can be ignored',
+    () async {
+      const remoteCover = 'https://example.com/cover%20image.png';
+      final opf = epub3Opf
+          .replaceFirst(
+            '<item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/>',
+            '<item id="cover" href="$remoteCover" media-type="image/png" properties="cover-image"/>',
+          )
+          .replaceFirst(RegExp(r'\s*<guide>[\s\S]*?</guide>'), '');
+      final bytes = epub3With(opf: opf);
+      await expectLater(
+        EpubReader.openBook(bytes),
+        throwsA(isA<EpubPackageException>()),
+      );
+      final ref = await EpubReader.openBook(
+        bytes,
+        options: const EpubReaderOptions(
+          bookCoverReaderOptions: BookCoverReaderOptions(
+            ignoreRemoteContentFileError: true,
+          ),
+        ),
+      );
+      expect(ref.content.cover, isNull);
+      expect(
+        ref.content.images.remote.map((file) => file.url),
+        contains(remoteCover),
+      );
+      await ref.close();
+
+      const remoteGuideCover = 'https://example.com/guide%20cover.jpg';
+      var opf2 = epub2Opf.replaceFirst(
+        '    <meta name="cover" content="cover-img"/>\n',
+        '',
+      );
+      opf2 = opf2.replaceFirst(
+        '    <item id="css" href="styles.css" media-type="text/css"/>',
+        '    <item id="css" href="styles.css" media-type="text/css"/>\n'
+            '    <item id="remote-cover" href="$remoteGuideCover" '
+            'media-type="image/jpeg"/>',
+      );
+      opf2 = opf2.replaceFirst(
+        '<reference type="cover" title="Cover" href="images/cover.jpg"/>',
+        '<reference type="cover" title="Cover" href="$remoteGuideCover"/>',
+      );
+      final bytes2 = epub2With(opf: opf2);
+      await expectLater(
+        EpubReader.openBook(bytes2),
+        throwsA(isA<EpubPackageException>()),
+      );
+      final ref2 = await EpubReader.openBook(
+        bytes2,
+        options: const EpubReaderOptions(
+          bookCoverReaderOptions: BookCoverReaderOptions(
+            ignoreRemoteContentFileError: true,
+          ),
+        ),
+      );
+      expect(ref2.content.cover, isNull);
+      await ref2.close();
+    },
+  );
+
+  test('builder generated IDs avoid metadata IDs', () async {
+    for (final version in [EpubVersion.epub3, EpubVersion.epub2]) {
+      final builder =
+          EpubBookBuilder(
+              version: version,
+              title: 'Builder IDs',
+              authors: const ['A'],
+            )
+            ..addMeta(name: 'm1', id: 'pub-id', content: 'x')
+            ..addMeta(name: 'm2', id: 'chapter-1', content: 'x')
+            ..addMeta(name: 'm3', id: 'resource-1', content: 'x')
+            ..addMeta(name: 'm4', id: 'cover-image', content: 'x')
+            ..addResource('extra.bin', const [
+              1,
+              2,
+              3,
+            ], mediaType: 'application/octet-stream')
+            ..setCover(coverPngBytes, path: 'cover.png')
+            ..addChapter(EpubChapter(title: 'C', content: '<p>x</p>'));
+      final bytes = await EpubWriter.writeBook(builder.build());
+      final zip = ZipReader.decodeBytes(bytes);
+      final opfText = utf8.decode(
+        await zip.readBytes(zip.entry('OEBPS/content.opf')!),
+      );
+      await zip.close();
+      final document = XmlDocument.parse(opfText);
+      final elements = document.descendants.whereType<XmlElement>().toList();
+      final ids = elements
+          .map((element) => element.getAttribute('id'))
+          .whereType<String>()
+          .toList();
+      expect(ids.toSet().length, ids.length);
+      expect(
+        ids,
+        containsAll([
+          'pub-id',
+          'chapter-1',
+          'resource-1',
+          'cover-image',
+          'pub-id-1',
+          'chapter-1-1',
+          'resource-2',
+          'cover-image-1',
+        ]),
+      );
+      final package = elements.firstWhere(
+        (element) => element.name.local == 'package',
+      );
+      expect(package.getAttribute('unique-identifier'), 'pub-id-1');
+      if (version.isEpub2) {
+        final coverMeta = elements
+            .where((element) => element.name.local == 'meta')
+            .firstWhere((element) => element.getAttribute('name') == 'cover');
+        expect(coverMeta.getAttribute('content'), 'cover-image-1');
+      }
+    }
+  });
+
   test('unknown property and relationship tokens survive repacking', () async {
     const opf = '''<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">

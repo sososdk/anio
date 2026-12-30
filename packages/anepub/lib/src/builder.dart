@@ -254,6 +254,17 @@ class EpubBookBuilder {
     const contentDirectoryPath = 'OEBPS';
     final manifestItems = <EpubManifestItem>[];
     final usedIds = <String>{};
+    for (final meta in _metaItems) {
+      if (meta.id != null && meta.id!.isNotEmpty) usedIds.add(meta.id!);
+    }
+    for (final link in _links) {
+      if (link.id != null && link.id!.isNotEmpty) usedIds.add(link.id!);
+    }
+    var identifierId = 'pub-id';
+    var identifierSuffix = 1;
+    while (!usedIds.add(identifierId)) {
+      identifierId = 'pub-id-${identifierSuffix++}';
+    }
     final usedHrefs = <String>{};
     final chapterFiles =
         <EpubChapter, ({String id, String href, String path})>{};
@@ -262,13 +273,24 @@ class EpubBookBuilder {
     void assignChapters(List<EpubChapter> chapters) {
       for (final chapter in chapters) {
         chapterIndex++;
-        final id = chapter.id ?? 'chapter-$chapterIndex';
+        final String id;
+        final explicitId = chapter.id;
+        if (explicitId != null) {
+          id = explicitId;
+          if (!usedIds.add(id)) {
+            throw EpubWriteException('Duplicate chapter ID "$id".');
+          }
+        } else {
+          var candidate = 'chapter-$chapterIndex';
+          var suffix = 1;
+          while (!usedIds.add(candidate)) {
+            candidate = 'chapter-$chapterIndex-${suffix++}';
+          }
+          id = candidate;
+        }
         final href = _validateResourcePath(
           chapter.href ?? 'text/chapter_$chapterIndex.xhtml',
         );
-        if (!usedIds.add(id)) {
-          throw EpubWriteException('Duplicate chapter ID "$id".');
-        }
         if (!usedHrefs.add(href)) {
           throw EpubWriteException('Duplicate chapter href "$href".');
         }
@@ -396,26 +418,31 @@ class EpubBookBuilder {
     }
 
     EpubLocalByteContentFile? coverFile;
+    String? coverItemId;
     if (_coverBytes != null && _coverPath != null) {
       final coverPath = _validateResourcePath(_coverPath!);
       final coverMediaType = _coverMediaType ?? _mediaTypeFromPath(coverPath);
+      var coverId = 'cover-image';
+      var coverSuffix = 1;
+      while (usedIds.contains(coverId)) {
+        coverId = 'cover-image-${coverSuffix++}';
+      }
       addResourceItem(
         coverPath,
         _coverBytes!,
         coverMediaType,
-        id: 'cover-image',
+        id: coverId,
         properties: version.isEpub3
             ? const [EpubManifestProperty.coverImage]
             : const [],
       );
+      coverItemId = coverId;
       coverFile = byteFiles[_combinePath(contentDirectoryPath, coverPath)];
     }
 
     final metaItems = <EpubMetadataMeta>[..._metaItems];
     if (version.isEpub2 && coverFile != null) {
-      metaItems.add(
-        const EpubMetadataMeta(name: 'cover', content: 'cover-image'),
-      );
+      metaItems.add(EpubMetadataMeta(name: 'cover', content: coverItemId!));
     }
 
     final metadata = EpubMetadata(
@@ -437,7 +464,7 @@ class EpubBookBuilder {
       identifiers: List<EpubMetadataIdentifier>.unmodifiable([
         EpubMetadataIdentifier(
           identifier: effectiveIdentifier,
-          id: 'pub-id',
+          id: identifierId,
           scheme: _identifierScheme,
         ),
       ]),
@@ -453,7 +480,7 @@ class EpubBookBuilder {
         EpubSpineItemRef(idRef: chapterFiles[chapter]!.id),
     ];
     final package = EpubPackage(
-      uniqueIdentifier: 'pub-id',
+      uniqueIdentifier: identifierId,
       epubVersion: version,
       metadata: metadata,
       manifest: EpubManifest(

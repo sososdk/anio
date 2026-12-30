@@ -4,6 +4,7 @@
 
 - Split hrefs at `#` before percent-decoding and after encoding so literal `#` in file names (for example `%23`) and `?`/`&` reserved path characters work in navigation, guide covers, and writer round-trips.
 - Prevented writer-generated manifest navigation/item/cover IDs and metadata IDs from colliding with existing OPF XML IDs, and preserved unrecognized manifest/spine/link property tokens on round-trip.
+- Made `EpubBookBuilder` auto-generated chapter/resource/identifier/cover IDs avoid metadata IDs, and matched remote covers (including encoded URIs) using their original raw remote URL.
 - Preserved original raw remote URIs for manifest and guide hrefs (and remote content URLs) when parsing and repacking, so percent-escapes such as `%20` and `%2523` are not decoded into invalid URLs.
 - Skipped remote SMIL manifest items when building `mediaOverlays` instead of treating their URLs as archive paths, anchored `skipXmlHeaders` stripping to the document start, preserved original read errors when cleanup close also fails, and corrected NCX `dtb:depth` calculation for header-only branches.
 

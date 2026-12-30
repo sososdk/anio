@@ -1843,6 +1843,7 @@ EpubLocalByteContentFileRef? _findEpub3Cover(
     item.href,
     schema.contentDirectoryPath,
     options,
+    remoteUrl: item.rawHref,
   );
   if (result.ref == null && !result.isRemote) {
     if (options.epub3IgnoreMissingContentFile) return null;
@@ -1887,6 +1888,7 @@ EpubLocalByteContentFileRef? _findEpub2Cover(
           manifestItem.href,
           schema.contentDirectoryPath,
           options,
+          remoteUrl: manifestItem.rawHref,
         );
         if (result.ref != null) return result.ref;
         if (!result.isRemote &&
@@ -1909,6 +1911,7 @@ EpubLocalByteContentFileRef? _findEpub2Cover(
         schema.contentDirectoryPath,
         options,
         path: reference.hrefPath,
+        remoteUrl: reference.rawHref,
       );
       if (result.ref != null) return result.ref;
     }
@@ -1926,14 +1929,17 @@ EpubLocalByteContentFileRef? _findEpub2Cover(
   String contentDirectoryPath,
   BookCoverReaderOptions options, {
   String? path,
+  String? remoteUrl,
 }) {
-  if (images.findRemoteFileRefByUrl(href) != null) {
+  final remoteHref = remoteUrl ?? href;
+  if (images.findRemoteFileRefByUrl(remoteHref) != null ||
+      images.findRemoteFileRefByUrl(href) != null) {
     if (options.ignoreRemoteContentFileError) {
       return (ref: null, isRemote: true);
     }
     throw EpubPackageException(
-      'Incorrect EPUB manifest: EPUB cover image "$href" cannot be a remote '
-      'resource.',
+      'Incorrect EPUB manifest: EPUB cover image "$remoteHref" cannot be a '
+      'remote resource.',
     );
   }
   final byKey = images.findLocalFileRefByKey(href);
