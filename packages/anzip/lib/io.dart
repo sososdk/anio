@@ -85,8 +85,8 @@ final class _RandomAccessFileZipRandomAccess
     checkOpen();
     RangeError.checkNotNegative(offset, 'offset');
     RangeError.checkNotNegative(byteCount, 'length');
-    if (offset + byteCount > _length) {
-      throw RangeError.range(offset + byteCount, 0, _length, 'offset + length');
+    if (offset > _length || byteCount > _length - offset) {
+      throw RangeError('offset + length exceeds file length');
     }
     if (byteCount == 0) return Uint8List(0);
     return _queue.schedule(() async {

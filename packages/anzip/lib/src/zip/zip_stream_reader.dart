@@ -676,6 +676,11 @@ final class ZipStreamEntry with CloseGuard implements AsyncSource {
     () => _reader._queue.schedule(() async {
       _active = false;
       _output.clear();
+      if (!_header.hasDataDescriptor) {
+        _engine?.close();
+        _engine = null;
+        _header.decryptor?.dispose();
+      }
     }),
   );
 

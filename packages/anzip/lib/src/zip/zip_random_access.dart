@@ -43,13 +43,8 @@ final class _MemoryZipRandomAccess implements ZipRandomAccess {
     if (_closed) throw StateError('ZipRandomAccess is closed');
     RangeError.checkNotNegative(offset, 'offset');
     RangeError.checkNotNegative(length, 'length');
-    if (offset + length > _bytes.length) {
-      throw RangeError.range(
-        offset + length,
-        0,
-        _bytes.length,
-        'offset + length',
-      );
+    if (offset > _bytes.length || length > _bytes.length - offset) {
+      throw RangeError('offset + length exceeds input length');
     }
     if (length == 0) return Uint8List(0);
     return Uint8List.fromList(
@@ -121,8 +116,8 @@ final class _MultiPartZipRandomAccess
     checkOpen('ZipRandomAccess is closed');
     RangeError.checkNotNegative(offset, 'offset');
     RangeError.checkNotNegative(length, 'length');
-    if (offset + length > _length) {
-      throw RangeError.range(offset + length, 0, _length, 'offset + length');
+    if (offset > _length || length > _length - offset) {
+      throw RangeError('offset + length exceeds input length');
     }
     if (length == 0) return Uint8List(0);
 

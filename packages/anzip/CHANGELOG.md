@@ -1,3 +1,8 @@
+## Unreleased
+
+- Made `ZipRandomAccess` range checks robust against integer overflow on `offset + length`.
+- Released inflater and decryptor resources immediately when closing an entry with known local-header sizes (remaining stream bytes are still skipped without verification when advancing to the next entry).
+
 ## 3.9.0
 
 - `ZipStreamReader` now streams Store entries with data descriptors (32-bit and ZIP64, signed `PK\x07\x08` or unsigned): non-encrypted Store descriptors verify CRC32 and sizes, and ZipCrypto / WinZip AES (AE-1/AE-2, AES-128/192/256) Store descriptors verify AES HMAC tags where present plus CRC32 for ZipCrypto/AE-1 and descriptor sizes (AE-2 uses HMAC per spec). Skipping such entries is supported without CRC/HMAC verification. When the first descriptor word equals `0x08074B50`, size-matching signed interpretations take priority; otherwise a size-matching unsigned layout throws `ZipException` for the unsigned CRC/signature collision (if both size layouts match it is read/skipped as signed).
