@@ -164,14 +164,19 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
   }
 
   final existingNav = manifestItems
-      .where((item) => item.properties.contains(EpubManifestProperty.nav))
+      .where(
+        (item) =>
+            item.properties.contains(EpubManifestProperty.nav) &&
+            _isLocalPath(item.href),
+      )
       .firstOrNull;
   final existingNcx = manifestItems
       .where(
         (item) =>
-            _contentTypeFromMimeType(item.mediaType) ==
-                EpubContentType.dtbookNcx ||
-            (package.spine.toc != null && item.id == package.spine.toc),
+            _isLocalPath(item.href) &&
+            (_contentTypeFromMimeType(item.mediaType) ==
+                    EpubContentType.dtbookNcx ||
+                (package.spine.toc != null && item.id == package.spine.toc)),
       )
       .firstOrNull;
   final navId = existingNav?.id ?? uniqueId('nav');
@@ -246,6 +251,7 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
         href: navHref,
         mediaType: 'application/xhtml+xml',
         properties: List<EpubManifestProperty>.unmodifiable(navProperties),
+        unknownProperties: existingNav?.unknownProperties ?? const [],
       ),
     );
   } else {
@@ -254,6 +260,7 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
         id: ncxId,
         href: ncxHref,
         mediaType: 'application/x-dtbncx+xml',
+        unknownProperties: existingNcx?.unknownProperties ?? const [],
       ),
     );
   }
@@ -283,6 +290,7 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
             ...existing.properties,
             EpubManifestProperty.coverImage,
           ]),
+          unknownProperties: existing.unknownProperties,
         );
       }
     } else {
@@ -332,7 +340,57 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
     }
   }
 
-  final primaryIdentifierId = _primaryIdentifierId(package);
+  final documentIds = <String>{
+    for (final item in manifestItems) item.id,
+    for (final itemRef in spineItems)
+      if (itemRef.id != null) itemRef.id!,
+    if (package.id != null) package.id!,
+    if (package.manifest.id != null) package.manifest.id!,
+    if (package.spine.id != null) package.spine.id!,
+  };
+  void collectMetadataIds(EpubMetadata target) {
+    void addAllIds(Iterable<String?> ids) {
+      for (final id in ids) {
+        if (id != null) documentIds.add(id);
+      }
+    }
+
+    addAllIds(target.titles.map((item) => item.id));
+    addAllIds(target.creators.map((item) => item.id));
+    addAllIds(target.contributors.map((item) => item.id));
+    addAllIds(target.subjects.map((item) => item.id));
+    addAllIds(target.descriptions.map((item) => item.id));
+    addAllIds(target.publishers.map((item) => item.id));
+    addAllIds(target.dates.map((item) => item.id));
+    addAllIds(target.types.map((item) => item.id));
+    addAllIds(target.formats.map((item) => item.id));
+    addAllIds(target.identifiers.map((item) => item.id));
+    addAllIds(target.sources.map((item) => item.id));
+    addAllIds(target.languages.map((item) => item.id));
+    addAllIds(target.relations.map((item) => item.id));
+    addAllIds(target.coverages.map((item) => item.id));
+    addAllIds(target.rights.map((item) => item.id));
+    addAllIds(target.metaItems.map((item) => item.id));
+    addAllIds(target.links.map((item) => item.id));
+  }
+
+  void collectCollectionIds(EpubCollection collection) {
+    if (collection.id != null) documentIds.add(collection.id!);
+    if (collection.metadata != null) collectMetadataIds(collection.metadata!);
+    for (final link in collection.links) {
+      if (link.id != null) documentIds.add(link.id!);
+    }
+    for (final child in collection.nestedCollections) {
+      collectCollectionIds(child);
+    }
+  }
+
+  collectMetadataIds(metadata);
+  for (final collection in package.collections) {
+    collectCollectionIds(collection);
+  }
+
+  final primaryIdentifierId = _primaryIdentifierId(package, documentIds);
   final navBytes = version.isEpub3
       ? Uint8List.fromList(
           utf8.encode(_buildNavXhtml(book, navPath, contentDir)),
@@ -349,6 +407,7 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
     version,
     primaryIdentifierId,
     cover != null ? coverItemId : null,
+    documentIds,
   );
   final manifestXml = _buildManifestXml(manifestItems);
   final spineToc = version.isEpub2
@@ -363,7 +422,10 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
   final collectionsXml = package.collections.isEmpty
       ? ''
       : package.collections
-            .map((collection) => _buildCollectionXml(collection, version))
+            .map(
+              (collection) =>
+                  _buildCollectionXml(collection, version, documentIds),
+            )
             .join();
   final packageDirection =
       package.textDirection == null ||
@@ -394,7 +456,7 @@ List<_WriteEntry> _buildEntries(EpubBook book, EpubWriteOptions options) {
       '${_xmlDeclaration()}\n'
       '<container version="1.0" '
       'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-      '<rootfiles><rootfile full-path="${_escapeXmlAttribute(_encodeHref(opfPath))}" '
+      '<rootfiles><rootfile full-path="${_escapeXmlAttribute(_encodePath(opfPath))}" '
       'media-type="application/oebps-package+xml"/></rootfiles></container>';
 
   final entries = <_WriteEntry>[
@@ -462,7 +524,32 @@ String _validateArchivePath(String path) {
 
 bool _isControlCodeUnit(int codeUnit) => codeUnit < 0x20 || codeUnit == 0x7f;
 
-String _encodeHref(String href) => _tryEncodePath(href);
+String _encodePath(String path) => _tryEncodePath(path);
+
+String _encodePathWithAnchor(String path, String? anchor) {
+  final encodedPath = _encodePath(path);
+  if (anchor == null) return encodedPath;
+  try {
+    return '$encodedPath#${Uri.encodeComponent(anchor)}';
+  } catch (_) {
+    return '$encodedPath#$anchor';
+  }
+}
+
+String _encodeManifestHref(String href) =>
+    _isLocalPath(href) ? _encodePath(href) : href;
+
+String _encodeGuideHref(EpubGuideReference reference) {
+  if (!_isLocalPath(reference.href)) return reference.href;
+  if (reference.hrefPath != null) {
+    return _encodePathWithAnchor(reference.hrefPath!, reference.anchor);
+  }
+  final split = _parseHref(reference.href);
+  return _encodePathWithAnchor(split.path, split.anchor);
+}
+
+String _joinTokens(Iterable<String> tokens) =>
+    tokens.where((token) => token.isNotEmpty).join(' ');
 
 String _joinArchivePath(String directory, String relative) {
   if (directory.isEmpty) return relative;
@@ -486,7 +573,7 @@ String _relativePath(String fromDir, String targetPath) {
   return parts.join('/');
 }
 
-String? _primaryIdentifierId(EpubPackage package) {
+String? _primaryIdentifierId(EpubPackage package, Set<String> documentIds) {
   final ids = package.metadata.identifiers
       .map((identifier) => identifier.id)
       .whereType<String>()
@@ -496,8 +583,26 @@ String? _primaryIdentifierId(EpubPackage package) {
     return package.uniqueIdentifier;
   }
   if (ids.isNotEmpty) return ids.first;
-  if (package.uniqueIdentifier != null) return package.uniqueIdentifier;
-  if (package.metadata.identifiers.isNotEmpty) return 'pub-id';
+  if (package.uniqueIdentifier != null) {
+    final base = package.uniqueIdentifier!;
+    if (documentIds.add(base)) return base;
+    var candidate = base;
+    var index = 1;
+    while (documentIds.contains(candidate)) {
+      candidate = '$base-${index++}';
+    }
+    documentIds.add(candidate);
+    return candidate;
+  }
+  if (package.metadata.identifiers.isNotEmpty) {
+    var candidate = 'pub-id';
+    var index = 1;
+    while (documentIds.contains(candidate)) {
+      candidate = 'pub-id-${index++}';
+    }
+    documentIds.add(candidate);
+    return candidate;
+  }
   return null;
 }
 
@@ -520,8 +625,24 @@ String _buildMetadataXml(
   EpubVersion version,
   String? primaryIdentifierId,
   String? coverItemId,
+  Set<String> usedIds,
 ) {
   final buffer = StringBuffer();
+  String uniqueMetadataId(String base) {
+    if (usedIds.add(base)) return base;
+    var candidate = base;
+    var index = 1;
+    while (!usedIds.add(candidate)) {
+      candidate = '$base-${index++}';
+    }
+    return candidate;
+  }
+
+  final explicitPrimary =
+      primaryIdentifierId != null &&
+      metadata.identifiers.any(
+        (identifier) => identifier.id == primaryIdentifierId,
+      );
   final generatedRefinements = <String>{};
   String refinementKey(String refines, String property, String content) =>
       '${refines.trim()}|${property.trim().toLowerCase()}|${content.trim()}';
@@ -551,7 +672,7 @@ String _buildMetadataXml(
     final id =
         item.id ??
         (!version.isEpub2 && (item.fileAs != null || item.role != null)
-            ? 'creator-$creatorIndex'
+            ? uniqueMetadataId('creator-$creatorIndex')
             : null);
     final legacyAttrs = version.isEpub2
         ? '${item.fileAs == null ? '' : ' file-as="${_escapeXmlAttribute(item.fileAs!)}"'}'
@@ -583,7 +704,7 @@ String _buildMetadataXml(
     final id =
         item.id ??
         (!version.isEpub2 && (item.fileAs != null || item.role != null)
-            ? 'contributor-$contributorIndex'
+            ? uniqueMetadataId('contributor-$contributorIndex')
             : null);
     final legacyAttrs = version.isEpub2
         ? '${item.fileAs == null ? '' : ' file-as="${_escapeXmlAttribute(item.fileAs!)}"'}'
@@ -632,7 +753,9 @@ String _buildMetadataXml(
     dateIndex++;
     final id =
         item.id ??
-        (!version.isEpub2 && item.event != null ? 'date-$dateIndex' : null);
+        (!version.isEpub2 && item.event != null
+            ? uniqueMetadataId('date-$dateIndex')
+            : null);
     final eventAttr = version.isEpub2 && item.event != null
         ? ' event="${_escapeXmlAttribute(item.event!)}"'
         : '';
@@ -660,18 +783,22 @@ String _buildMetadataXml(
       '${_escapeXmlText(item.format)}</dc:format>\n',
     );
   }
-  var firstIdentifier = true;
+  var primaryAssigned = false;
   var identifierIndex = 0;
   for (final item in metadata.identifiers) {
     identifierIndex++;
+    final usePrimary =
+        item.id == null &&
+        !explicitPrimary &&
+        !primaryAssigned &&
+        primaryIdentifierId != null;
     final id =
         item.id ??
-        (firstIdentifier && primaryIdentifierId != null
-            ? primaryIdentifierId
-            : null) ??
+        (usePrimary ? primaryIdentifierId : null) ??
         (!version.isEpub2 && item.scheme != null
-            ? 'identifier-$identifierIndex'
+            ? uniqueMetadataId('identifier-$identifierIndex')
             : null);
+    if (usePrimary) primaryAssigned = true;
     final idAttr = id == null ? '' : ' id="${_escapeXmlAttribute(id)}"';
     final schemeAttr = version.isEpub2 && item.scheme != null
         ? ' scheme="${_escapeXmlAttribute(item.scheme!)}"'
@@ -687,7 +814,6 @@ String _buildMetadataXml(
         'property="identifier-type">${_escapeXmlText(item.scheme!)}</meta>\n',
       );
     }
-    firstIdentifier = false;
   }
   for (final item in metadata.sources) {
     buffer.write(
@@ -761,15 +887,19 @@ String _buildMetadataXml(
     );
   }
   for (final link in metadata.links) {
-    final rel = link.relationships
-        .map((relationship) => relationship.token)
-        .where((token) => token.isNotEmpty)
-        .join(' ');
+    final rel = _joinTokens([
+      ...link.relationships.map((relationship) => relationship.token),
+      ...link.unknownRelationships,
+    ]);
+    final properties = _joinTokens([
+      ...link.properties.map((property) => property.token),
+      ...link.unknownProperties,
+    ]);
     buffer.write(
       '    <link href="${_escapeXmlAttribute(link.href)}"'
       '${link.id == null ? '' : ' id="${_escapeXmlAttribute(link.id!)}"'}'
       '${link.mediaType == null ? '' : ' media-type="${_escapeXmlAttribute(link.mediaType!)}"'}'
-      '${link.properties.isEmpty ? '' : ' properties="${link.properties.map((p) => p.token).where((t) => t.isNotEmpty).join(' ')}"'}'
+      '${properties.isEmpty ? '' : ' properties="${_escapeXmlAttribute(properties)}"'}'
       '${link.refines == null ? '' : ' refines="${_escapeXmlAttribute(link.refines!)}"'}'
       '${rel.isEmpty ? '' : ' rel="${_escapeXmlAttribute(rel)}"'}'
       '${link.hrefLanguage == null ? '' : ' hreflang="${_escapeXmlAttribute(link.hrefLanguage!)}"'}'
@@ -782,13 +912,13 @@ String _buildMetadataXml(
 String _buildManifestXml(List<EpubManifestItem> items) {
   final buffer = StringBuffer();
   for (final item in items) {
-    final properties = item.properties
-        .map((property) => property.token)
-        .where((token) => token.isNotEmpty)
-        .join(' ');
+    final properties = _joinTokens([
+      ...item.properties.map((property) => property.token),
+      ...item.unknownProperties,
+    ]);
     buffer.write(
       '    <item id="${_escapeXmlAttribute(item.id)}" '
-      'href="${_escapeXmlAttribute(_encodeHref(item.href))}" '
+      'href="${_escapeXmlAttribute(_encodeManifestHref(item.href))}" '
       'media-type="${_escapeXmlAttribute(item.mediaType)}"'
       '${item.mediaOverlay == null ? '' : ' media-overlay="${_escapeXmlAttribute(item.mediaOverlay!)}"'}'
       '${item.requiredNamespace == null ? '' : ' required-namespace="${_escapeXmlAttribute(item.requiredNamespace!)}"'}'
@@ -805,10 +935,10 @@ String _buildManifestXml(List<EpubManifestItem> items) {
 String _buildSpineXml(List<EpubSpineItemRef> items) {
   final buffer = StringBuffer();
   for (final item in items) {
-    final properties = item.properties
-        .map((property) => property.token)
-        .where((token) => token.isNotEmpty)
-        .join(' ');
+    final properties = _joinTokens([
+      ...item.properties.map((property) => property.token),
+      ...item.unknownProperties,
+    ]);
     buffer.write(
       '    <itemref${item.id == null ? '' : ' id="${_escapeXmlAttribute(item.id!)}"'} '
       'idref="${_escapeXmlAttribute(item.idRef)}"'
@@ -826,14 +956,18 @@ String _buildGuideXml(EpubGuide guide) {
     buffer.write(
       '    <reference type="${_escapeXmlAttribute(item.type)}"'
       '${item.title == null ? '' : ' title="${_escapeXmlAttribute(item.title!)}"'} '
-      'href="${_escapeXmlAttribute(_encodeHref(item.href))}"/>\n',
+      'href="${_escapeXmlAttribute(_encodeGuideHref(item))}"/>\n',
     );
   }
   buffer.write('  </guide>\n');
   return buffer.toString();
 }
 
-String _buildCollectionXml(EpubCollection collection, EpubVersion version) {
+String _buildCollectionXml(
+  EpubCollection collection,
+  EpubVersion version,
+  Set<String> usedIds,
+) {
   final buffer = StringBuffer();
   final direction =
       collection.textDirection == null ||
@@ -848,19 +982,25 @@ String _buildCollectionXml(EpubCollection collection, EpubVersion version) {
   );
   if (collection.metadata != null) {
     buffer.write('    <metadata>\n');
-    buffer.write(_buildMetadataXml(collection.metadata!, version, null, null));
+    buffer.write(
+      _buildMetadataXml(collection.metadata!, version, null, null, usedIds),
+    );
     buffer.write('    </metadata>\n');
   }
   for (final link in collection.links) {
-    final rel = link.relationships
-        .map((relationship) => relationship.token)
-        .where((token) => token.isNotEmpty)
-        .join(' ');
+    final rel = _joinTokens([
+      ...link.relationships.map((relationship) => relationship.token),
+      ...link.unknownRelationships,
+    ]);
+    final properties = _joinTokens([
+      ...link.properties.map((property) => property.token),
+      ...link.unknownProperties,
+    ]);
     buffer.write(
       '    <link href="${_escapeXmlAttribute(link.href)}"'
       '${link.id == null ? '' : ' id="${_escapeXmlAttribute(link.id!)}"'}'
       '${link.mediaType == null ? '' : ' media-type="${_escapeXmlAttribute(link.mediaType!)}"'}'
-      '${link.properties.isEmpty ? '' : ' properties="${link.properties.map((p) => p.token).where((t) => t.isNotEmpty).join(' ')}"'}'
+      '${properties.isEmpty ? '' : ' properties="${_escapeXmlAttribute(properties)}"'}'
       '${link.refines == null ? '' : ' refines="${_escapeXmlAttribute(link.refines!)}"'}'
       '${rel.isEmpty ? '' : ' rel="${_escapeXmlAttribute(rel)}"'}'
       '${link.hrefLanguage == null ? '' : ' hreflang="${_escapeXmlAttribute(link.hrefLanguage!)}"'}'
@@ -868,7 +1008,7 @@ String _buildCollectionXml(EpubCollection collection, EpubVersion version) {
     );
   }
   for (final nested in collection.nestedCollections) {
-    buffer.write(_buildCollectionXml(nested, version));
+    buffer.write(_buildCollectionXml(nested, version, usedIds));
   }
   buffer.write('  </collection>\n');
   return buffer.toString();
@@ -909,9 +1049,9 @@ String _buildNavXhtml(EpubBook book, String navPath, String contentDir) {
             ? link.contentFilePath
             : _joinArchivePath(contentDir, link.contentFileUrl);
         final href = _relativePath(navDir, target);
-        final withAnchor = link.anchor == null ? href : '$href#${link.anchor}';
+        final hrefWithAnchor = _encodePathWithAnchor(href, link.anchor);
         buffer.write(
-          '<a href="${_escapeXmlAttribute(_encodeHref(withAnchor))}">'
+          '<a href="${_escapeXmlAttribute(hrefWithAnchor)}">'
           '${_escapeXmlText(item.title)}</a>',
         );
       } else {
@@ -956,7 +1096,7 @@ String _buildNcxXml(EpubBook book, String ncxPath, String contentDir) {
         ? link.contentFilePath
         : _joinArchivePath(contentDir, link.contentFileUrl);
     final href = _relativePath(ncxDir, target);
-    return link.anchor == null ? href : '$href#${link.anchor}';
+    return _encodePathWithAnchor(href, link.anchor);
   }
 
   final buffer = StringBuffer()
@@ -978,13 +1118,13 @@ String _buildNcxXml(EpubBook book, String ncxPath, String contentDir) {
     ..write('  <navMap>\n');
 
   void writePoints(List<EpubNavigationItem> items, int depth) {
-    if (depth > maxDepth) maxDepth = depth;
     for (final item in items) {
       final src = srcFor(item.link);
       if (src == null) {
         writePoints(item.nestedItems, depth);
         continue;
       }
+      if (depth > maxDepth) maxDepth = depth;
       playOrder++;
       final id = 'navPoint-$playOrder';
       buffer
@@ -995,9 +1135,7 @@ String _buildNcxXml(EpubBook book, String ncxPath, String contentDir) {
         ..write(
           '      <navLabel><text>${_escapeXmlText(item.title)}</text></navLabel>\n',
         )
-        ..write(
-          '      <content src="${_escapeXmlAttribute(_encodeHref(src))}"/>\n',
-        );
+        ..write('      <content src="${_escapeXmlAttribute(src)}"/>\n');
       writePoints(item.nestedItems, depth + 1);
       buffer.write('    </navPoint>\n');
     }

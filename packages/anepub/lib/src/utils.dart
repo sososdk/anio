@@ -33,13 +33,8 @@ XmlDocument _parseXml(String text, {required bool skipXmlHeaders}) {
   var value = text;
   if (value.startsWith('\uFEFF')) value = value.substring(1);
   if (skipXmlHeaders) {
-    final declaration = value.indexOf('<?xml');
-    if (declaration >= 0) {
-      final end = value.indexOf('?>', declaration + 5);
-      if (end >= 0) {
-        value = value.substring(end + 2).trimLeft();
-      }
-    }
+    final match = RegExp(r'^\s*<\?xml\b[\s\S]*?\?>').firstMatch(value);
+    if (match != null) value = value.substring(match.end).trimLeft();
   }
   return XmlDocument.parse(value);
 }
@@ -97,10 +92,32 @@ String _tryDecodeFull(String value) {
 /// failure.
 String _tryEncodePath(String value) {
   try {
-    return Uri.encodeFull(value);
+    return value.split('/').map(Uri.encodeComponent).join('/');
   } catch (_) {
     return value;
   }
+}
+
+({String path, String? anchor}) _parseDecodedHref(String raw) {
+  final split = _parseHref(raw);
+  return (
+    path: _tryDecodeFull(split.path),
+    anchor: split.anchor == null ? null : _tryDecodeFull(split.anchor!),
+  );
+}
+
+String _combineDecodedHref(String path, String? anchor) =>
+    anchor == null ? path : '$path#$anchor';
+
+List<String> _unknownTokens(
+  String? value,
+  bool Function(String token) isUnknown,
+) {
+  if (value == null || value.trim().isEmpty) return const [];
+  return value
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty && isUnknown(token))
+      .toList(growable: false);
 }
 
 /// Splits a href into path and optional anchor without decoding.

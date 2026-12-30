@@ -232,14 +232,22 @@ class Epub3NavAnchor {
   /// Creates a navigation anchor.
   const Epub3NavAnchor({
     this.href,
+    this.hrefPath,
+    this.anchor,
     required this.text,
     this.title,
     this.alt,
     this.type,
   });
 
-  /// Target href.
+  /// Target href (decoded path and fragment when parsed).
   final String? href;
+
+  /// Decoded target path without fragment, when parsed from a nav document.
+  final String? hrefPath;
+
+  /// Decoded fragment identifier without leading `#`, when present.
+  final String? anchor;
 
   /// Anchor text.
   final String text;

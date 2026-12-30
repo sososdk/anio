@@ -113,9 +113,12 @@ the navigation document or NCX is regenerated from `book.navigation`.
 - EPUB archives are buffered in memory for reading; `openBook*` keeps a
   `ZipReader` over the supplied bytes and `EpubBookRef.close()` releases it.
   Reading from a closed reference throws `StateError`.
-- Manifest hrefs, NCX content sources, and EPUB 3 navigation anchor hrefs are
-  percent-decoded once at parse time (matching VersOne.Epub); archive lookups
-  also tolerate percent-encoded ZIP entry names.
+- Manifest hrefs are percent-decoded once at parse time; NCX content sources,
+  guide references, and EPUB 3 navigation anchor hrefs are split into path and
+  fragment at `#` *before* percent-decoding each part, so `%23` inside a file
+  name is not confused with an anchor separator. Archive lookups also tolerate
+  percent-encoded ZIP entry names. Remote SMIL manifest items are not loaded as
+  local SMIL files (they remain listed in remote content collections).
 - `EpubReaderOptions.remoteContentDownloader` is the cross-platform
   replacement for VersOne's `ContentDownloaderOptions`. When it is `null`,
   remote files are still listed in `content.*.remote` but reading them throws
@@ -127,11 +130,13 @@ the navigation document or NCX is regenerated from `book.navigation`.
   name="cover"` entry; EPUB 3 books get a generated XHTML navigation document.
 - Writer paths (`EpubChapter.href`, resource paths, and parsed content hrefs)
   are decoded literal paths; do not percent-encode them in `EpubBookBuilder`.
-  The writer percent-encodes hrefs and the container `full-path` per OCF while
-  keeping ZIP entry names as literal UTF-8 paths, and the reader decodes them
-  when parsing. EPUB 3 refinements (`file-as`, `role`, `event`,
-  `identifier-type`) are emitted as `<meta refines>` elements and deduplicated
-  when repacking, and `manifest@id` is preserved.
+  The writer percent-encodes path segments (including `#`, `?`, spaces, and
+  non-ASCII characters) and encodes fragments separately per OCF while keeping
+  ZIP entry names as literal UTF-8 paths, and the reader decodes them when
+  parsing. EPUB 3 refinements (`file-as`, `role`, `event`, `identifier-type`)
+  are emitted as `<meta refines>` elements and deduplicated when repacking,
+  `manifest@id` is preserved, unrecognized property/`rel` tokens are retained,
+  and auto-generated metadata IDs avoid all explicit IDs in the package.
 - Exception types mirror VersOne.Epub: `EpubContainerException` for container
   and package file/XML errors, `EpubPackageException` for OPF structure
   errors, `Epub2NcxException`, `Epub3NavException`, `EpubSmilException`,

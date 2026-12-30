@@ -68,13 +68,24 @@ class Epub2NcxHead {
 /// A `content` element in an EPUB 2 NCX document.
 class Epub2NcxContent {
   /// Creates NCX content.
-  const Epub2NcxContent({this.id, required this.source});
+  const Epub2NcxContent({
+    this.id,
+    required this.source,
+    this.sourcePath,
+    this.anchor,
+  });
 
   /// Optional content ID.
   final String? id;
 
-  /// Target source (href, optionally with fragment).
+  /// Target source (decoded href, optionally with fragment).
   final String source;
+
+  /// Decoded target path without fragment, when parsed from an NCX document.
+  final String? sourcePath;
+
+  /// Decoded fragment identifier without leading `#`, when present.
+  final String? anchor;
 }
 
 /// A `navLabel` in an EPUB 2 NCX document.

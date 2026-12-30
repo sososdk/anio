@@ -719,8 +719,10 @@ class EpubMetadataLink {
     this.id,
     this.mediaType,
     this.properties = const [],
+    this.unknownProperties = const [],
     this.refines,
     this.relationships = const [],
+    this.unknownRelationships = const [],
     this.hrefLanguage,
   });
 
@@ -736,11 +738,17 @@ class EpubMetadataLink {
   /// Optional link properties.
   final List<EpubMetadataLinkProperty> properties;
 
+  /// Unrecognized raw tokens from `properties` preserved from parsing.
+  final List<String> unknownProperties;
+
   /// Optional `refines` attribute.
   final String? refines;
 
   /// Link relationships.
   final List<EpubMetadataLinkRelationship> relationships;
+
+  /// Unrecognized raw tokens from `rel` preserved from parsing.
+  final List<String> unknownRelationships;
 
   /// Optional `hreflang` attribute.
   final String? hrefLanguage;
@@ -873,6 +881,7 @@ class EpubManifestItem {
     this.fallback,
     this.fallbackStyle,
     this.properties = const [],
+    this.unknownProperties = const [],
   });
 
   /// Unique manifest item ID.
@@ -901,6 +910,9 @@ class EpubManifestItem {
 
   /// Parsed manifest properties.
   final List<EpubManifestProperty> properties;
+
+  /// Unrecognized raw tokens from `properties` preserved from parsing.
+  final List<String> unknownProperties;
 }
 
 /// The OPF manifest.
@@ -923,6 +935,7 @@ class EpubSpineItemRef {
     required this.idRef,
     this.isLinear = true,
     this.properties = const [],
+    this.unknownProperties = const [],
   });
 
   /// Optional `id` attribute.
@@ -936,6 +949,9 @@ class EpubSpineItemRef {
 
   /// Parsed spine properties.
   final List<EpubSpineProperty> properties;
+
+  /// Unrecognized raw tokens from `properties` preserved from parsing.
+  final List<String> unknownProperties;
 }
 
 /// The OPF spine.
@@ -968,6 +984,8 @@ class EpubGuideReference {
     required this.type,
     this.title,
     required this.href,
+    this.hrefPath,
+    this.anchor,
   });
 
   /// Guide reference type (for example `cover`).
@@ -976,8 +994,14 @@ class EpubGuideReference {
   /// Optional title.
   final String? title;
 
-  /// Target href.
+  /// Target href (decoded path and fragment when parsed).
   final String href;
+
+  /// Decoded target path without fragment, when parsed from OPF.
+  final String? hrefPath;
+
+  /// Decoded fragment identifier without leading `#`, when present.
+  final String? anchor;
 }
 
 /// The EPUB 2 guide.

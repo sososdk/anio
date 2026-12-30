@@ -176,18 +176,32 @@ Future<EpubBookRef> _openWithZip(
       readNavigation: () async => _buildNavigation(schema, content, options),
       closeArchive: archive.close,
     );
-  } catch (_) {
-    await zip.close();
-    rethrow;
+  } catch (error, stackTrace) {
+    try {
+      await zip.close();
+    } catch (_) {}
+    Error.throwWithStackTrace(error, stackTrace);
   }
 }
 
 Future<EpubBook> _readAndClose(EpubBookRef ref) async {
+  EpubBook? book;
+  Object? error;
+  StackTrace? stackTrace;
   try {
-    return await _readEagerBook(ref);
-  } finally {
-    await ref.close();
+    book = await _readEagerBook(ref);
+  } catch (e, st) {
+    error = e;
+    stackTrace = st;
   }
+  try {
+    await ref.close();
+  } catch (e, st) {
+    error ??= e;
+    stackTrace ??= st;
+  }
+  if (error != null) Error.throwWithStackTrace(error, stackTrace!);
+  return book!;
 }
 
 Future<EpubSchema> _readSchema(
@@ -609,8 +623,20 @@ EpubMetadata _parseMetadata(
             properties: EpubMetadataLinkProperty.parseList(
               _attr(element, 'properties'),
             ),
+            unknownProperties: _unknownTokens(
+              _attr(element, 'properties'),
+              (token) =>
+                  EpubMetadataLinkProperty.parse(token) ==
+                  EpubMetadataLinkProperty.unknown,
+            ),
             refines: _trimOrNull(_attr(element, 'refines')),
             relationships: EpubMetadataLinkRelationship.parseList(relAttr),
+            unknownRelationships: _unknownTokens(
+              relAttr,
+              (token) =>
+                  EpubMetadataLinkRelationship.parse(token) ==
+                  EpubMetadataLinkRelationship.unknown,
+            ),
             hrefLanguage: _trimOrNull(_attr(element, 'hreflang')),
           ),
         );
@@ -683,6 +709,11 @@ EpubManifest _parseManifest(
         properties: EpubManifestProperty.parseList(
           _attr(itemElement, 'properties'),
         ),
+        unknownProperties: _unknownTokens(
+          _attr(itemElement, 'properties'),
+          (token) =>
+              EpubManifestProperty.parse(token) == EpubManifestProperty.unknown,
+        ),
       ),
     );
   }
@@ -718,6 +749,11 @@ EpubSpine _parseSpine(
         idRef: idRef,
         isLinear: isLinear,
         properties: EpubSpineProperty.parseList(_attr(itemRef, 'properties')),
+        unknownProperties: _unknownTokens(
+          _attr(itemRef, 'properties'),
+          (token) =>
+              EpubSpineProperty.parse(token) == EpubSpineProperty.unknown,
+        ),
       ),
     );
   }
@@ -745,12 +781,14 @@ EpubGuide _parseGuide(XmlElement guideElement, PackageReaderOptions options) {
         'Incorrect EPUB guide: reference is missing type or href.',
       );
     }
-    final href = _tryDecodeFull(rawHref);
+    final decoded = _parseDecodedHref(rawHref);
     items.add(
       EpubGuideReference(
         type: type,
         title: _trimOrNull(_attr(reference, 'title')),
-        href: href,
+        href: _combineDecodedHref(decoded.path, decoded.anchor),
+        hrefPath: decoded.path,
+        anchor: decoded.anchor,
       ),
     );
   }
@@ -796,8 +834,20 @@ EpubCollection? _parseCollection(
         properties: EpubMetadataLinkProperty.parseList(
           _attr(linkElement, 'properties'),
         ),
+        unknownProperties: _unknownTokens(
+          _attr(linkElement, 'properties'),
+          (token) =>
+              EpubMetadataLinkProperty.parse(token) ==
+              EpubMetadataLinkProperty.unknown,
+        ),
         refines: _trimOrNull(_attr(linkElement, 'refines')),
         relationships: EpubMetadataLinkRelationship.parseList(relAttr),
+        unknownRelationships: _unknownTokens(
+          relAttr,
+          (token) =>
+              EpubMetadataLinkRelationship.parse(token) ==
+              EpubMetadataLinkRelationship.unknown,
+        ),
         hrefLanguage: _trimOrNull(_attr(linkElement, 'hreflang')),
       ),
     );
@@ -1007,9 +1057,12 @@ Epub2NcxContent? _parseNcxContent(
       'Incorrect EPUB 2 NCX: content of $owner is missing src.',
     );
   }
+  final decoded = _parseDecodedHref(source);
   return Epub2NcxContent(
     id: _trimOrNull(_attr(contentElement, 'id')),
-    source: _tryDecodeFull(source),
+    source: _combineDecodedHref(decoded.path, decoded.anchor),
+    sourcePath: decoded.path,
+    anchor: decoded.anchor,
   );
 }
 
@@ -1280,8 +1333,13 @@ Epub3NavOl _parseNavOl(
     if (anchorElement != null) {
       final rawHref = _attr(anchorElement, 'href');
       final rawType = _attr(anchorElement, 'type');
+      final decodedHref = rawHref == null ? null : _parseDecodedHref(rawHref);
       anchor = Epub3NavAnchor(
-        href: rawHref == null ? null : _tryDecodeFull(rawHref),
+        href: decodedHref == null
+            ? null
+            : _combineDecodedHref(decodedHref.path, decodedHref.anchor),
+        hrefPath: decodedHref?.path,
+        anchor: decodedHref?.anchor,
         text: anchorElement.innerText.trim(),
         title: _attr(anchorElement, 'title'),
         alt: _attr(anchorElement, 'alt'),
@@ -1320,6 +1378,7 @@ Future<List<EpubSmil>> _readMediaOverlays(
     if (_contentTypeFromMimeType(item.mediaType) != EpubContentType.smil) {
       continue;
     }
+    if (!_isLocalPath(item.href)) continue;
     final filePath = _combinePath(contentDirectoryPath, item.href);
     final smil = await _readSmil(archive, filePath, options);
     if (smil != null) overlays.add(smil);
@@ -1844,6 +1903,7 @@ EpubLocalByteContentFileRef? _findEpub2Cover(
         reference.href,
         schema.contentDirectoryPath,
         options,
+        path: reference.hrefPath,
       );
       if (result.ref != null) return result.ref;
     }
@@ -1859,8 +1919,9 @@ EpubLocalByteContentFileRef? _findEpub2Cover(
   images,
   String href,
   String contentDirectoryPath,
-  BookCoverReaderOptions options,
-) {
+  BookCoverReaderOptions options, {
+  String? path,
+}) {
   if (images.findRemoteFileRefByUrl(href) != null) {
     if (options.ignoreRemoteContentFileError) {
       return (ref: null, isRemote: true);
@@ -1872,9 +1933,9 @@ EpubLocalByteContentFileRef? _findEpub2Cover(
   }
   final byKey = images.findLocalFileRefByKey(href);
   if (byKey != null) return (ref: byKey, isRemote: false);
-  final parsed = _parseHref(href);
-  if (parsed.path.isNotEmpty) {
-    final filePath = _combinePath(contentDirectoryPath, parsed.path);
+  final parsedPath = path ?? _parseHref(href).path;
+  if (parsedPath.isNotEmpty) {
+    final filePath = _combinePath(contentDirectoryPath, parsedPath);
     final byPath = images.findLocalFileRefByFilePath(filePath);
     if (byPath != null) return (ref: byPath, isRemote: false);
   }
@@ -1992,7 +2053,14 @@ List<EpubNavigationItemRef> _epub2NavigationItems(
         'Incorrect EPUB 2 NCX: content source "$source" cannot be remote.',
       );
     }
-    final link = EpubNavigationItemLink.fromHref(source, baseDirectoryPath);
+    final sourcePath = point.content.sourcePath;
+    final link = sourcePath != null
+        ? EpubNavigationItemLink(
+            contentFileUrl: sourcePath,
+            contentFilePath: _combinePath(baseDirectoryPath, sourcePath),
+            anchor: point.content.anchor,
+          )
+        : EpubNavigationItemLink.fromHref(source, baseDirectoryPath);
     final ref = content.allFiles.findLocalFileRefByFilePath(
       link.contentFilePath,
     );
@@ -2063,7 +2131,14 @@ List<EpubNavigationItemRef> _epub3NavigationItems(
             'cannot be remote.',
           );
         }
-        final link = EpubNavigationItemLink.fromHref(href, baseDirectoryPath);
+        final hrefPath = anchor.hrefPath;
+        final link = hrefPath != null
+            ? EpubNavigationItemLink(
+                contentFileUrl: hrefPath,
+                contentFilePath: _combinePath(baseDirectoryPath, hrefPath),
+                anchor: anchor.anchor,
+              )
+            : EpubNavigationItemLink.fromHref(href, baseDirectoryPath);
         final ref = content.allFiles.findLocalFileRefByFilePath(
           link.contentFilePath,
         );

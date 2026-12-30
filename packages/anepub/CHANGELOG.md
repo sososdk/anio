@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Split hrefs at `#` before percent-decoding and after encoding so literal `#` in file names (for example `%23`) and `?`/`&` reserved path characters work in navigation, guide covers, and writer round-trips.
+- Prevented writer-generated metadata IDs from colliding with existing OPF XML IDs and preserved unrecognized manifest/spine/link property tokens on round-trip.
+- Skipped remote SMIL manifest items when building `mediaOverlays` instead of treating their URLs as archive paths, anchored `skipXmlHeaders` stripping to the document start, preserved original read errors when cleanup close also fails, and corrected NCX `dtb:depth` calculation for header-only branches.
+
 ## 2.0.0
 
 - New pure Dart, cross-platform, asynchronous EPUB 2/3 reader and writer.

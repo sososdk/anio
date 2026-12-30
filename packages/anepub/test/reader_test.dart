@@ -2090,26 +2090,21 @@ void main() {
   });
 
   group('SMIL remote manifest items', () {
-    test('follow missing SMIL file options', () async {
+    test('are skipped instead of treated as local archive paths', () async {
       final files = epub3Files();
       files['OEBPS/content.opf'] = epub3Opf.replaceFirst(
         '<item id="remote-img" href="https://example.com/pic.jpg" media-type="image/jpeg"/>',
         '<item id="remote-img" href="https://example.com/pic.jpg" media-type="image/jpeg"/>\n'
             '    <item id="remote-smil" href="https://example.com/overlay.smil" media-type="application/smil+xml"/>',
       );
-      await expectLater(
-        EpubReader.openBook(buildEpub(files)),
-        throwsA(isA<EpubSmilException>()),
-      );
-      final ref = await EpubReader.openBook(
-        buildEpub(files),
-        options: const EpubReaderOptions(
-          smilReaderOptions: SmilReaderOptions(
-            ignoreMissingSmilFileError: true,
-          ),
-        ),
-      );
+      final ref = await EpubReader.openBook(buildEpub(files));
       expect(ref.schema.mediaOverlays.length, 1);
+      expect(
+        ref.content.allFiles.findRemoteFileRefByUrl(
+          'https://example.com/overlay.smil',
+        ),
+        isNotNull,
+      );
       await ref.close();
     });
   });
