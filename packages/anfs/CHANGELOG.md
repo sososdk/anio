@@ -1,11 +1,12 @@
-## Unreleased
+## 0.10.0
 
 - Updated ZIP integration for `anzip` 4.0.0's windowed lazy `ZipReader` API (`readEntries`, `findEntry`, async `safeEntryPaths`); ZIP open helpers now accept `ZipReaderOptions`, and `ZipFileSystem`/extraction load entries asynchronously.
-- Fixed `atomicMove` guards so moves through symbolic-link parent directories cannot bypass same-path and ancestor checks (which could previously delete the target directory or source before a failed rename). Moving a path through a symlink directory alias now operates on the resolved path. Symlink target `..` segments are resolved after preceding symlink components (POSIX semantics), missing or non-directory intermediate components fail instead of being lexically folded, and link loops fail instead of falling back to an unresolved path.
-- Improved `copy` same-file detection for source symlinks and symlink-directory aliases, and hardened ZIP random-access range checks against integer overflow.
+- **Breaking (transitive):** `openZipReader`/`openZip` return the `anzip` 4.0.0 `ZipReader`, whose synchronous `entries`/`entry`/`decodeBytes` API was replaced by `entryCount`, `readEntries`, `findEntry`, `openBytes`, and async `safeEntryPaths`.
 
 ## 0.9.0
 
+- Fixed `atomicMove` guards so moves through symbolic-link parent directories cannot bypass same-path and ancestor checks (which could previously delete the target directory or source before a failed rename). Moving a path through a symlink directory alias now operates on the resolved path. Symlink target `..` segments are resolved after preceding symlink components (POSIX semantics), missing or non-directory intermediate components fail instead of being lexically folded, and link loops fail instead of falling back to an unresolved path.
+- Improved `copy` same-file detection for source symlinks and symlink-directory aliases, and hardened ZIP random-access range checks against integer overflow.
 - Added Okio-style streaming APIs to `FileHandle`: `source({int fileOffset = 0})`, `sink({int fileOffset = 0})`, `appendingSink()`, `position(Object stream)`, and `reposition(Object stream, int position)`. Streams have independent positions and share the handle's serialized operation queue; sinks write without truncating, and `appendingSink` captures the file length at creation.
 - `FileHandle` now uses reference-counted deferred closing: `close()` marks the handle closed immediately (new handle operations and streams fail with `StateError`), while existing streams may continue reading and writing and the underlying file is released when the last stream closes. Closing a stream does not close the handle; close errors are observed by the handle when no streams are open or by the last stream closed otherwise.
 - `position`/`reposition` support raw streams and direct `.buffer()` wrappers (`RealAsyncBufferedSource` / `RealAsyncBufferedSink`), adjusting for buffered bytes and rejecting `peek()`, nested/custom wrappers, and foreign streams. Requires `anio ^3.1.0` for the buffered delegate getters.

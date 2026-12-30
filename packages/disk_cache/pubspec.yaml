@@ -1,6 +1,6 @@
 name: disk_cache
 description: An OkHttp-style asynchronous disk LRU cache for anio and anfs with multi-value entries and a crash-safe journal.
-version: 2.0.0
+version: 2.0.1
 homepage: https://github.com/sososdk/anio/tree/master/packages/disk_cache
 repository: https://github.com/sososdk/anio
 issue_tracker: https://github.com/sososdk/anio/issues
@@ -10,7 +10,7 @@ environment:
   sdk: ^3.12.0
 
 dependencies:
-  anfs: ^0.9.0
+  anfs: ^0.10.0
   anio: ^3.1.0
 
 dev_dependencies:

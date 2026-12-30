@@ -7,10 +7,10 @@ Pure Dart packages workspace managed with [Dart pub workspaces](https://dart.dev
 | Package | Version | Description |
 | --- | --- | --- |
 | [`anio`](packages/anio) | 3.1.0 | Pure Dart I/O library: byte strings, segmented buffers, sync/async sources and sinks, hashing |
-| [`anfs`](packages/anfs) | 0.9.0 | Cross-platform asynchronous file system built on fs_shim, integrated with anio and anzip, with safe ZIP extraction (including sequential streams) |
+| [`anfs`](packages/anfs) | 0.10.0 | Cross-platform asynchronous file system built on fs_shim, integrated with anio and anzip, with safe ZIP extraction (including sequential streams) |
 | [`anzip`](packages/anzip) | 4.0.0 | Pure Dart ZIP archive reader and writer with windowed lazy central-directory reads, configurable chunking, whole-entry reads, streaming Store/Deflate, ZipCrypto/AES, sequential/multi-disk reads, ZIP64, and safe path validation |
-| [`disk_cache`](packages/disk_cache) | 2.0.0 | OkHttp-style asynchronous disk LRU cache for anfs/anio with multi-value entries, snapshots, editors, and a crash-safe journal |
-| [`disk_cache_manager`](packages/disk_cache_manager) | 2.0.0 | OkHttp-style HTTP cache manager for anio/disk_cache with Cache-Control strategy, Fetcher integration, TTL and never-expiring entries |
+| [`disk_cache`](packages/disk_cache) | 2.0.1 | OkHttp-style asynchronous disk LRU cache for anfs/anio with multi-value entries, snapshots, editors, and a crash-safe journal |
+| [`disk_cache_manager`](packages/disk_cache_manager) | 2.0.1 | OkHttp-style HTTP cache manager for anio/disk_cache with Cache-Control strategy, Fetcher integration, TTL and never-expiring entries |
 | [`anepub`](packages/anepub) | 2.0.0 | Pure Dart cross-platform EPUB 2/3 reader and writer with VersOne.Epub-style schema parsing, navigation, content collections, lazy/eager reading, and EPUB generation |
 | [`anio_example`](packages/anio_example) | 0.1.0 | Example package used to verify the workspace setup |
 

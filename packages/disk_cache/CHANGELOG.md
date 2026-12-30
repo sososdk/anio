@@ -1,3 +1,7 @@
+## 2.0.1
+
+- Updated the `anfs` dependency constraint to `^0.10.0` for `anzip` 4.0.0 compatibility.
+
 ## 2.0.0
 
 - Initial release: an OkHttp-style asynchronous disk LRU cache built on
