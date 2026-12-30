@@ -127,6 +127,9 @@ final class ZipReader with CloseGuard {
   final int _archiveLength;
   final List<ZipEntry> _parsedEntries = <ZipEntry>[];
   final Map<String, ZipEntry> _entryByName = <String, ZipEntry>{};
+  final OperationQueue _directoryQueue = OperationQueue();
+  Object? _directoryError;
+  StackTrace? _directoryStackTrace;
 
   /// Opens a single-disk ZIP archive stored in [input].
   ///
@@ -414,14 +417,28 @@ final class ZipReader with CloseGuard {
     }
   }
 
+  Never _throwDirectoryError() {
+    Error.throwWithStackTrace(
+      _directoryError!,
+      _directoryStackTrace ?? StackTrace.current,
+    );
+  }
+
   Future<void> _ensureEntriesParsed(int targetCount) async {
-    while (_parsedEntries.length < targetCount) {
-      final entry = await _cursor.nextEntry();
-      if (entry == null) {
-        throw ZipException('Central directory ended unexpectedly');
+    if (_directoryError != null) _throwDirectoryError();
+    try {
+      while (_parsedEntries.length < targetCount) {
+        final entry = await _cursor.nextEntry();
+        if (entry == null) {
+          throw ZipException('Central directory ended unexpectedly');
+        }
+        _parsedEntries.add(entry);
+        _entryByName.putIfAbsent(entry.name, () => entry);
       }
-      _parsedEntries.add(entry);
-      _entryByName.putIfAbsent(entry.name, () => entry);
+    } catch (error, stackTrace) {
+      _directoryError = error;
+      _directoryStackTrace = stackTrace;
+      Error.throwWithStackTrace(error, stackTrace);
     }
   }
 
@@ -429,36 +446,53 @@ final class ZipReader with CloseGuard {
   ///
   /// [startIndex] is zero-based; negative values throw [RangeError].
   /// [count] limits the number of returned entries; `null` reads through the
-  /// end. Duplicate names are preserved.
-  Future<List<ZipEntry>> readEntries({int startIndex = 0, int? count}) async {
-    checkOpen();
-    if (startIndex < 0) {
-      throw RangeError.value(startIndex, 'startIndex', 'must not be negative');
-    }
-    if (count != null && count < 0) {
-      throw RangeError.value(count, 'count', 'must not be negative');
-    }
-    if (startIndex >= _entryCount || count == 0) {
-      return const <ZipEntry>[];
-    }
-    final end = count == null
-        ? _entryCount
-        : (startIndex + count < _entryCount ? startIndex + count : _entryCount);
-    await _ensureEntriesParsed(end);
-    return List<ZipEntry>.unmodifiable(_parsedEntries.sublist(startIndex, end));
+  /// end. Duplicate names are preserved. Calls are serialized so concurrent
+  /// metadata reads share one cursor safely.
+  Future<List<ZipEntry>> readEntries({int startIndex = 0, int? count}) {
+    return _directoryQueue.schedule(() async {
+      checkOpen();
+      if (_directoryError != null) _throwDirectoryError();
+      if (startIndex < 0) {
+        throw RangeError.value(
+          startIndex,
+          'startIndex',
+          'must not be negative',
+        );
+      }
+      if (count != null && count < 0) {
+        throw RangeError.value(count, 'count', 'must not be negative');
+      }
+      if (startIndex >= _entryCount || count == 0) {
+        return const <ZipEntry>[];
+      }
+      final end = count == null
+          ? _entryCount
+          : (startIndex + count < _entryCount
+                ? startIndex + count
+                : _entryCount);
+      await _ensureEntriesParsed(end);
+      return List<ZipEntry>.unmodifiable(
+        _parsedEntries.sublist(startIndex, end),
+      );
+    });
   }
 
   /// Returns the first entry named [name], scanning windows on demand.
-  Future<ZipEntry?> findEntry(String name) async {
-    checkOpen();
-    final cached = _entryByName[name];
-    if (cached != null) return cached;
-    while (_parsedEntries.length < _entryCount) {
-      await _ensureEntriesParsed(_parsedEntries.length + 1);
-      final found = _entryByName[name];
-      if (found != null) return found;
-    }
-    return null;
+  ///
+  /// Calls are serialized with [readEntries] and [safeEntryPaths].
+  Future<ZipEntry?> findEntry(String name) {
+    return _directoryQueue.schedule(() async {
+      checkOpen();
+      if (_directoryError != null) _throwDirectoryError();
+      final cached = _entryByName[name];
+      if (cached != null) return cached;
+      while (_parsedEntries.length < _entryCount) {
+        await _ensureEntriesParsed(_parsedEntries.length + 1);
+        final found = _entryByName[name];
+        if (found != null) return found;
+      }
+      return null;
+    });
   }
 
   /// Validates and returns each entry mapped to its safe, normalized path.
@@ -480,78 +514,88 @@ final class ZipReader with CloseGuard {
   /// entries (using the configured windows) and does not modify reading state.
   ///
   /// Throws [ZipException] on unsafe names or conflicts.
-  Future<Map<ZipEntry, String>> safeEntryPaths() async {
-    checkOpen();
-    await _ensureEntriesParsed(_entryCount);
-    final entries = List<ZipEntry>.of(_parsedEntries);
-    final result = <ZipEntry, String>{};
-    final dirByBase = <String, ZipEntry>{};
-    final nonDirByBase = <String, ZipEntry>{};
-    final descendantByAncestor = <String, ZipEntry>{};
+  Future<Map<ZipEntry, String>> safeEntryPaths() {
+    return _directoryQueue.schedule(() async {
+      checkOpen();
+      if (_directoryError != null) _throwDirectoryError();
+      await _ensureEntriesParsed(_entryCount);
+      final entries = List<ZipEntry>.of(_parsedEntries);
+      final result = <ZipEntry, String>{};
+      final dirByBase = <String, ZipEntry>{};
+      final nonDirByBase = <String, ZipEntry>{};
+      final descendantByAncestor = <String, ZipEntry>{};
 
-    List<String> ancestorBases(String base) {
-      final segments = base.split('/');
-      final out = <String>[];
-      for (var i = 1; i < segments.length; i++) {
-        out.add(segments.sublist(0, i).join('/'));
-      }
-      return out;
-    }
-
-    ZipException conflict(ZipEntry offending, ZipEntry other, String reason) =>
-        ZipException(
-          'ZIP entry path conflict: "${offending.name}" conflicts with '
-          '"${other.name}" ($reason)',
-          entryName: offending.name,
-        );
-
-    for (final entry in entries) {
-      final normalized = normalizeZipEntryPath(entry.name);
-      final isDir = entry.isDirectory && !entry.isSymlink;
-      final base = normalized.endsWith('/')
-          ? normalized.substring(0, normalized.length - 1)
-          : normalized;
-      final ancestors = ancestorBases(base);
-      final existingDir = dirByBase[base];
-      final existingNonDir = nonDirByBase[base];
-
-      if (isDir) {
-        if (existingNonDir != null) {
-          throw conflict(entry, existingNonDir, 'file/directory collision');
+      List<String> ancestorBases(String base) {
+        final segments = base.split('/');
+        final out = <String>[];
+        for (var i = 1; i < segments.length; i++) {
+          out.add(segments.sublist(0, i).join('/'));
         }
-        for (final ancestor in ancestors) {
-          final badAncestor = nonDirByBase[ancestor];
-          if (badAncestor != null) {
-            throw conflict(entry, badAncestor, 'non-directory ancestor');
+        return out;
+      }
+
+      ZipException conflict(
+        ZipEntry offending,
+        ZipEntry other,
+        String reason,
+      ) => ZipException(
+        'ZIP entry path conflict: "${offending.name}" conflicts with '
+        '"${other.name}" ($reason)',
+        entryName: offending.name,
+      );
+
+      for (final entry in entries) {
+        final normalized = normalizeZipEntryPath(entry.name);
+        final isDir = entry.isDirectory && !entry.isSymlink;
+        final base = normalized.endsWith('/')
+            ? normalized.substring(0, normalized.length - 1)
+            : normalized;
+        final ancestors = ancestorBases(base);
+        final existingDir = dirByBase[base];
+        final existingNonDir = nonDirByBase[base];
+
+        if (isDir) {
+          if (existingNonDir != null) {
+            throw conflict(entry, existingNonDir, 'file/directory collision');
           }
-        }
-        dirByBase.putIfAbsent(base, () => entry);
-      } else {
-        if (existingNonDir != null) {
-          throw conflict(entry, existingNonDir, 'duplicate non-directory path');
-        }
-        if (existingDir != null) {
-          throw conflict(entry, existingDir, 'file/directory collision');
-        }
-        final descendant = descendantByAncestor[base];
-        if (descendant != null) {
-          throw conflict(entry, descendant, 'non-directory ancestor');
-        }
-        for (final ancestor in ancestors) {
-          final badAncestor = nonDirByBase[ancestor];
-          if (badAncestor != null) {
-            throw conflict(entry, badAncestor, 'non-directory ancestor');
+          for (final ancestor in ancestors) {
+            final badAncestor = nonDirByBase[ancestor];
+            if (badAncestor != null) {
+              throw conflict(entry, badAncestor, 'non-directory ancestor');
+            }
           }
+          dirByBase.putIfAbsent(base, () => entry);
+        } else {
+          if (existingNonDir != null) {
+            throw conflict(
+              entry,
+              existingNonDir,
+              'duplicate non-directory path',
+            );
+          }
+          if (existingDir != null) {
+            throw conflict(entry, existingDir, 'file/directory collision');
+          }
+          final descendant = descendantByAncestor[base];
+          if (descendant != null) {
+            throw conflict(entry, descendant, 'non-directory ancestor');
+          }
+          for (final ancestor in ancestors) {
+            final badAncestor = nonDirByBase[ancestor];
+            if (badAncestor != null) {
+              throw conflict(entry, badAncestor, 'non-directory ancestor');
+            }
+          }
+          nonDirByBase[base] = entry;
         }
-        nonDirByBase[base] = entry;
-      }
 
-      for (final ancestor in ancestors) {
-        descendantByAncestor.putIfAbsent(ancestor, () => entry);
+        for (final ancestor in ancestors) {
+          descendantByAncestor.putIfAbsent(ancestor, () => entry);
+        }
+        result[entry] = normalized;
       }
-      result[entry] = normalized;
-    }
-    return Map<ZipEntry, String>.unmodifiable(result);
+      return Map<ZipEntry, String>.unmodifiable(result);
+    });
   }
 
   /// Opens a streaming decompression source for [entry].

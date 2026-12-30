@@ -120,7 +120,7 @@ final source = await reader.openRead(
   ),
 );
 // readBytes defaults to ZipEntryReadMode.auto and reads small entries whole.
-final small = await reader.readBytes(entry);
+final small = await reader.readBytes(entry!);
 ```
 
 ### Native VM files

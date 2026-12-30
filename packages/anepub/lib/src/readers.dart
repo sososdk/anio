@@ -23,11 +23,11 @@ final class _EpubArchive {
   }
 
   Future<Uint8List> readBytes(String path) async {
-    final e = await entry(path);
-    if (e == null) {
-      throw EpubContentException('EPUB file "$path" not found in archive.');
-    }
     try {
+      final e = await entry(path);
+      if (e == null) {
+        throw EpubContentException('EPUB file "$path" not found in archive.');
+      }
       final source = await zip.openRead(e);
       return await source.buffer().use((buffer) => buffer.readByteArray());
     } catch (error) {
@@ -180,6 +180,12 @@ Future<EpubBookRef> _openWithZip(
     try {
       await zip.close();
     } catch (_) {}
+    if (error is ZipException) {
+      Error.throwWithStackTrace(
+        EpubReaderException('Invalid EPUB ZIP archive: $error', cause: error),
+        stackTrace,
+      );
+    }
     Error.throwWithStackTrace(error, stackTrace);
   }
 }
@@ -1611,21 +1617,21 @@ EpubContentRef _buildContentRefs(
     if (local) {
       final filePath = _combinePath(contentDirectoryPath, href);
       Future<Uint8List> loader() async {
-        final entry = await archive.entry(filePath);
-        if (entry == null) {
-          if (contentOptions.ignoreMissingFileError) return Uint8List(0);
-          throw EpubContentException(
-            'EPUB parsing error: file "$filePath" was not found in the '
-            'EPUB file.',
-          );
-        }
-        if (entry.uncompressedSize > 0x7FFFFFFF) {
-          if (contentOptions.ignoreFileIsTooLargeError) return Uint8List(0);
-          throw EpubContentException(
-            'EPUB parsing error: file "$filePath" is larger than 2 GB.',
-          );
-        }
         try {
+          final entry = await archive.entry(filePath);
+          if (entry == null) {
+            if (contentOptions.ignoreMissingFileError) return Uint8List(0);
+            throw EpubContentException(
+              'EPUB parsing error: file "$filePath" was not found in the '
+              'EPUB file.',
+            );
+          }
+          if (entry.uncompressedSize > 0x7FFFFFFF) {
+            if (contentOptions.ignoreFileIsTooLargeError) return Uint8List(0);
+            throw EpubContentException(
+              'EPUB parsing error: file "$filePath" is larger than 2 GB.',
+            );
+          }
           final source = await archive.zip.openRead(entry);
           return await source.buffer().use((buffer) => buffer.readByteArray());
         } catch (error) {

@@ -108,9 +108,6 @@ final class ZipEntrySource with CloseGuard implements AsyncSource {
     if (_verifyCrc) _crc.add(bytes);
     _produced += bytes.length;
     _output.writeBytes(bytes);
-    if (_compressedRead == _ciphertextSize) {
-      await _verifyFinal();
-    }
     return true;
   }
 

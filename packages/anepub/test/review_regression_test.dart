@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:anepub/anepub.dart';
 import 'package:anzip/anzip.dart';
@@ -365,6 +366,44 @@ void main() {
         expect(coverMeta.getAttribute('content'), 'cover-image-1');
       }
     }
+  });
+
+  test(
+    'lazy central-directory ZIP errors are wrapped as EpubReaderException',
+    () async {
+      final bytes = Uint8List.fromList(epub3Bytes());
+      var eocd = -1;
+      for (var i = bytes.length - 22; i >= 0; i--) {
+        if (bytes[i] == 0x50 &&
+            bytes[i + 1] == 0x4B &&
+            bytes[i + 2] == 0x05 &&
+            bytes[i + 3] == 0x06) {
+          eocd = i;
+          break;
+        }
+      }
+      expect(eocd, greaterThanOrEqualTo(0));
+      final centralOffset =
+          bytes[eocd + 16] |
+          (bytes[eocd + 17] << 8) |
+          (bytes[eocd + 18] << 16) |
+          (bytes[eocd + 19] << 24);
+      bytes[centralOffset] = 0; // Break the first central-directory signature.
+      await expectLater(
+        EpubReader.openBook(bytes),
+        throwsA(isA<EpubReaderException>()),
+      );
+    },
+  );
+
+  test('reading content from a closed EPUB reference is wrapped', () async {
+    final ref = await EpubReader.openBook(epub3Bytes());
+    final file = ref.content.html.local.first;
+    await ref.close();
+    await expectLater(
+      file.readContentAsBytes(),
+      throwsA(isA<EpubContentException>()),
+    );
   });
 
   test('unknown property and relationship tokens survive repacking', () async {

@@ -63,6 +63,25 @@ Future<Uint8List> _readAll(ZipEntrySource source) async {
   }
 }
 
+int _eocdOffset(Uint8List bytes) {
+  for (var i = bytes.length - 22; i >= 0; i--) {
+    if (bytes[i] == 0x50 &&
+        bytes[i + 1] == 0x4B &&
+        bytes[i + 2] == 0x05 &&
+        bytes[i + 3] == 0x06) {
+      return i;
+    }
+  }
+  throw StateError('EOCD not found');
+}
+
+void _writeU32(Uint8List bytes, int offset, int value) {
+  bytes[offset] = value & 0xFF;
+  bytes[offset + 1] = (value >>> 8) & 0xFF;
+  bytes[offset + 2] = (value >>> 16) & 0xFF;
+  bytes[offset + 3] = (value >>> 24) & 0xFF;
+}
+
 void main() {
   group('byte-range efficiency', () {
     test(
@@ -366,6 +385,127 @@ void main() {
         reader.readBytesByName('missing.txt'),
         throwsA(isA<ZipException>()),
       );
+      await reader.close();
+    });
+
+    test(
+      'concurrent metadata reads share the central-directory cursor',
+      () async {
+        final bytes = _storedArchive(count: 40);
+        final reader = await ZipReader.openBytes(
+          bytes,
+          options: const ZipReaderOptions(
+            centralDirectoryWindowSize: 128,
+            centralDirectoryCacheWindows: 2,
+          ),
+        );
+        final names = [
+          for (var i = 0; i < 40; i++)
+            'entry-${i.toString().padLeft(4, '0')}-${'x' * 40}.txt',
+        ];
+        final found = await Future.wait([
+          for (final name in names) reader.findEntry(name),
+        ]);
+        expect(found.map((entry) => entry?.name), names);
+
+        final pages = await Future.wait([
+          for (var i = 0; i < 20; i++)
+            reader.readEntries(startIndex: i, count: 2),
+        ]);
+        expect(pages.every((page) => page.length == 2), isTrue);
+
+        final results = await Future.wait<Object?>([
+          reader.readEntries(),
+          reader.safeEntryPaths(),
+          reader.findEntry(names.last),
+        ]);
+        expect((results[0] as List<ZipEntry>).length, 40);
+        expect((results[1] as Map<ZipEntry, String>).length, 40);
+        expect((results[2] as ZipEntry?)?.name, names.last);
+        await reader.close();
+      },
+    );
+
+    test('trailing central-directory data fails stickily', () async {
+      final base = _storedArchive(count: 3);
+      final eocd = _eocdOffset(base);
+      final centralSize =
+          base[eocd + 12] |
+          (base[eocd + 13] << 8) |
+          (base[eocd + 14] << 16) |
+          (base[eocd + 15] << 24);
+      const extraLength = 7;
+      final bytes = Uint8List(base.length + extraLength);
+      bytes
+        ..setRange(0, eocd, base)
+        ..setRange(eocd, eocd + extraLength, List<int>.filled(extraLength, 0))
+        ..setRange(eocd + extraLength, bytes.length, base, eocd);
+      _writeU32(bytes, eocd + extraLength + 12, centralSize + extraLength);
+
+      final reader = await ZipReader.openBytes(bytes);
+      await expectLater(reader.readEntries(), throwsA(isA<ZipException>()));
+      await expectLater(
+        reader.findEntry('entry-0000-${'x' * 40}.txt'),
+        throwsA(isA<ZipException>()),
+      );
+      await expectLater(
+        reader.readEntries(startIndex: 0, count: 1),
+        throwsA(isA<ZipException>()),
+      );
+      await expectLater(reader.safeEntryPaths(), throwsA(isA<ZipException>()));
+      await reader.close();
+    });
+
+    test(
+      'whole-entry Store reads skip verification when closed early',
+      () async {
+        final payload = utf8.encode('whole store payload');
+        final archive = ZipEncoder().encodeBytes([
+          ZipEntryData.bytes(
+            'data.txt',
+            payload,
+            compression: ZipCompression.store,
+          ),
+        ]);
+        final probe = await ZipReader.openBytes(archive);
+        final probeEntry = (await probe.findEntry('data.txt'))!;
+        final local = probeEntry.localHeaderOffset;
+        final nameLength = archive[local + 26] | (archive[local + 27] << 8);
+        final extraLength = archive[local + 28] | (archive[local + 29] << 8);
+        await probe.close();
+
+        final tampered = Uint8List.fromList(archive);
+        tampered[local + 30 + nameLength + extraLength] ^= 0xFF;
+
+        final reader = await ZipReader.openBytes(tampered);
+        final entry = (await reader.findEntry('data.txt'))!;
+        final source = await reader.openRead(
+          entry,
+          options: const ZipEntryReadOptions(mode: ZipEntryReadMode.whole),
+        );
+        final buffer = Buffer();
+        expect(await source.read(buffer, 1), 1);
+        await source.close();
+        await reader.close();
+
+        final verifyingReader = await ZipReader.openBytes(tampered);
+        final verifyingEntry = (await verifyingReader.findEntry('data.txt'))!;
+        await expectLater(
+          verifyingReader.readBytes(verifyingEntry),
+          throwsA(isA<ZipException>()),
+        );
+        await verifyingReader.close();
+      },
+    );
+
+    test('maximum archive comment expands the EOCD search window', () async {
+      final comment = 'c' * 60000;
+      final bytes = _storedArchive(count: 2, comment: comment);
+      final access = _CountingRandomAccess(bytes);
+      final reader = await ZipReader.open(access);
+      expect(reader.comment, comment);
+      expect(access.bytesRead, lessThanOrEqualTo(bytes.length));
+      expect(access.reads.every((read) => read.length <= 32768), isTrue);
       await reader.close();
     });
   });
