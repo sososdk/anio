@@ -5,6 +5,7 @@
 - Fixed `HttpFetcher` responses for bodies transparently decompressed by `HttpClient`: `content-encoding` and compressed `content-length` headers are now removed and `length` is `-1`, so cached responses no longer claim a decompressed body is gzip-encoded.
 - Aborts underlying `HttpClientRequest` work when stream-body upload or response-header waits time out, and aborts late-arriving requests after connect timeout.
 - Single-flight keys now include request body identity/content and timeout/redirect/connection settings, preventing concurrent GETs with different bodies from being coalesced.
+- `GET` requests with a non-null body now bypass the persistent cache (and honor `cacheOnly`/`only-if-cached` as a miss), preventing responses from different request bodies from being mixed under the URL-only cache key.
 - Made `CacheResponse.close`, `DiskCacheManager.close`, and response body wrapper close reentrancy-safe.
 
 ## 2.0.0

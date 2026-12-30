@@ -6,6 +6,8 @@ part of '../disk_cache_manager.dart';
 /// in value `0` and the response body in value `1`. Cache keys are the SHA-256
 /// hex digest of the requested URL. A single entry per URL is kept; `Vary`
 /// mismatches are treated as cache misses and replaced by newer responses.
+/// `GET` requests with a non-null body bypass the persistent cache because the
+/// URL-only cache key cannot distinguish request bodies.
 final class DiskCacheManager implements AsyncCloseable {
   DiskCacheManager._(
     this._fileSystem,
@@ -454,6 +456,21 @@ final class DiskCacheManager implements AsyncCloseable {
           // Best-effort invalidation.
         }
       }
+      return _FetchOutcome(
+        response: _ensureCloseableResponse(response),
+        hit: false,
+        cacheable: false,
+      );
+    }
+
+    final hasBody = options.body != null;
+    if (hasBody) {
+      final policy = options.cachePolicy;
+      final cacheOnly =
+          policy.mode == CacheMode.cacheOnly ||
+          CacheControl.parse(options.headers).onlyIfCached;
+      if (cacheOnly) throw CacheMissException(url);
+      final response = await _networkFetch(url, options);
       return _FetchOutcome(
         response: _ensureCloseableResponse(response),
         hit: false,

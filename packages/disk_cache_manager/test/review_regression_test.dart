@@ -6,6 +6,7 @@ import 'package:disk_cache_manager/disk_cache_manager.dart';
 import 'package:fs_shim/fs_memory.dart' show newFileSystemMemory;
 import 'package:test/test.dart';
 
+import 'src/fake_fetcher.dart' show TextTransformer;
 import 'src/js_location_stub.dart'
     if (dart.library.js_interop) 'src/js_location_stub_web.dart';
 
@@ -115,5 +116,64 @@ void main() {
     expect(calls, 2);
     gate.complete();
     await Future.wait([one, two]);
+  });
+
+  test('GET requests with a body bypass the persistent cache', () async {
+    final fs = FileSystem.of(newFileSystemMemory());
+    var calls = 0;
+    final fetcher = _HookFetcher(
+      () => Future<void>.value(),
+      onFetch: (url, options) async {
+        calls++;
+        final body = '${options.body}:$calls';
+        return CacheResponse(
+          url,
+          options.method,
+          const {
+            'Cache-Control': ['max-age=3600'],
+          },
+          200,
+          body.length,
+          Stream<List<int>>.value(Uint8List.fromList(body.codeUnits)),
+        );
+      },
+    );
+    final manager = await DiskCacheManager.open(
+      fs,
+      directory: '/body-persistent-cache',
+      maxSize: 4096,
+      fetcher: fetcher,
+    );
+    addTearDown(manager.close);
+
+    const transformer = TextTransformer();
+    final one = await manager.get<String>(
+      'https://example.com/resource',
+      options: const Options(body: 'one'),
+      transformer: transformer,
+    );
+    final two = await manager.get<String>(
+      'https://example.com/resource',
+      options: const Options(body: 'two'),
+      transformer: transformer,
+    );
+    expect(one, 'one:1');
+    expect(two, 'two:2');
+    expect(calls, 2);
+    expect(manager.writeCount, 0);
+    expect(await manager.exists('https://example.com/resource'), isFalse);
+
+    await expectLater(
+      manager.get<void>(
+        'https://example.com/resource',
+        options: const Options(
+          body: 'three',
+          cachePolicy: CachePolicy.cacheOnly(),
+        ),
+        transformer: const TransparentTransformer(),
+      ),
+      throwsA(isA<CacheMissException>()),
+    );
+    expect(calls, 2);
   });
 }

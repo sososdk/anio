@@ -22,6 +22,9 @@ stays platform-independent.
   `CachePolicy.expiresAt(DateTime)`, and `CachePolicy.neverExpires()` override
   header-derived freshness for stored entries. They never override `no-store`,
   non-`GET` methods, uncacheable status codes, or `Vary: *`.
+- **Request-body GETs** — `GET` requests with a non-null body bypass the
+  persistent URL-keyed cache (and miss under `cacheOnly`/`only-if-cached`) so
+  responses for different bodies are never mixed.
 - **Request modes** — `normal`, `cacheOnly` (cache-only with stale allowed),
   `networkOnly` (skip cache reads), and `refresh` (force conditional
   revalidation).
