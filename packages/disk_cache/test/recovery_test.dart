@@ -19,6 +19,22 @@ void main() {
   }
 
   group('replay and compaction', () {
+    test('cleans stale journal.bkp on open when journal exists', () async {
+      await prepareDirectory();
+      await writeFileBytes(fs, '/cache/a.0', <int>[1, 2]);
+      await writeJournal(fs, '${journalHeader()}CLEAN a 2\n');
+      await writeFileString(
+        fs,
+        '/cache/journal.bkp',
+        '${journalHeader()}CLEAN old 1\n',
+      );
+
+      final cache = await openCache(fs);
+      expect(cache.entries.map((entry) => entry.key), <String>['a']);
+      expect(await fileExists(fs, '/cache/journal.bkp'), isFalse);
+      await cache.close();
+    });
+
     test(
       'restores a compact CLEAN-only journal with multiple values',
       () async {
