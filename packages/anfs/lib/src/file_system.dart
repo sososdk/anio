@@ -512,15 +512,19 @@ final class FsShimFileSystem implements FileSystem {
       final isFinal = index == pending.length;
       if (type == fs.FileSystemEntityType.link &&
           (followFinalLink || !isFinal)) {
-        if (++hops > 40) return absolute;
+        if (++hops > 40) {
+          throw _invalidArgument(
+            Path.parse(absolute, context: context),
+            'Too many symbolic link levels',
+          );
+        }
         final linkTarget = await delegate.link(candidate).target();
         final List<String> targetSegments;
         if (context.isAbsolute(linkTarget)) {
-          final normalized = context.normalize(linkTarget);
-          final targetRoot = context.rootPrefix(normalized);
+          final targetRoot = context.rootPrefix(linkTarget);
           current = targetRoot;
           targetSegments = context.split(
-            normalized.substring(targetRoot.length),
+            linkTarget.substring(targetRoot.length),
           );
         } else {
           targetSegments = context.split(linkTarget);

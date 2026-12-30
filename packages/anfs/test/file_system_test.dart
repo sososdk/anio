@@ -302,6 +302,44 @@ void main() {
     });
   });
 
+  test(
+    'resolves symlink targets containing .. after resolved symlink components',
+    () async {
+      final raw = fs_memory.newFileSystemMemory();
+      final localFs = FileSystem.of(raw);
+      Path p(String value) => Path.parse(value, context: localFs.path);
+      await localFs.createDirectories(p('/a'));
+      await localFs.createDirectories(p('/b/sub'));
+      await localFs.write(p('/a/target.txt'), (s) => s.writeString('wrong-a'));
+      await localFs.write(p('/b/target.txt'), (s) => s.writeString('right-b'));
+      await raw.link('/a/link').create('/b/sub');
+      await raw.link('/alias').create('/a/link/..');
+      expect(await raw.link('/alias').target(), '/a/link/..');
+
+      // `/alias` resolves through `/a/link` to `/b/sub/..`, i.e. `/b`.
+      // Moving `/b/target.txt` onto `/alias/target.txt` is therefore a
+      // same-path no-op; lexical normalization would resolve `/alias` to
+      // `/a` and move the file over `/a/target.txt`.
+      await localFs.atomicMove(p('/b/target.txt'), p('/alias/target.txt'));
+      expect(
+        await localFs.read(p('/a/target.txt'), (s) => s.readString()),
+        'wrong-a',
+      );
+      expect(
+        await localFs.read(p('/b/target.txt'), (s) => s.readString()),
+        'right-b',
+      );
+
+      await localFs.atomicMove(p('/b/target.txt'), p('/alias/out.txt'));
+      expect(await localFs.exists(p('/b/target.txt')), isFalse);
+      expect(
+        await localFs.read(p('/b/out.txt'), (s) => s.readString()),
+        'right-b',
+      );
+      expect(await localFs.exists(p('/a/out.txt')), isFalse);
+    },
+  );
+
   test('checks aliases through symbolic-link parent directories', () async {
     final dir = path('/books');
     final file = dir / 'x.txt';
