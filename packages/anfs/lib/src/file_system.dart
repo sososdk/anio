@@ -101,14 +101,16 @@ abstract interface class FileSystem {
   ///
   /// A no-op when [source] and [target] refer to the same existing path.
   /// Throws a [FileSystemException] when [target] is an ancestor of [source]
-  /// or lies inside [source].
+  /// or lies inside [source]. Parent-directory symbolic links are resolved
+  /// for these checks, and operations use the resolved parent paths.
   Future<void> atomicMove(Path source, Path target);
 
   /// Copies the bytes of the regular file [source] to [target].
   ///
   /// Metadata is not copied and a failure may leave [target] incomplete. A
-  /// no-op when [source] and [target] refer to the same path or when [target]
-  /// is a symbolic link pointing to [source]. Hard links and aliases on
+  /// no-op when [source] and [target] refer to the same file (including via
+  /// source symlinks or symlink-directory aliases) or when [target] is a
+  /// symbolic link pointing to [source]. Hard links and aliases on
   /// case-insensitive file systems are not detected.
   Future<void> copy(Path source, Path target);
 
@@ -380,22 +382,36 @@ final class FsShimFileSystem implements FileSystem {
     final type = await delegate.type(sourceStr, followLinks: false);
     if (type == fs.FileSystemEntityType.notFound) throw _notFound(source);
     if (delegate.path.equals(sourceStr, targetStr)) return;
-    if (delegate.path.isWithin(targetStr, sourceStr)) {
+    final resolvedSource = await _resolvePathString(
+      sourceStr,
+      followFinalLink: false,
+    );
+    final resolvedTarget = await _resolvePathString(
+      targetStr,
+      followFinalLink: false,
+    );
+    final context = delegate.path;
+    if (context.equals(resolvedSource, resolvedTarget)) return;
+    if (context.isWithin(resolvedTarget, resolvedSource)) {
       throw _invalidArgument(target, 'Cannot move a path into its ancestor');
     }
-    if (delegate.path.isWithin(sourceStr, targetStr)) {
+    if (context.isWithin(resolvedSource, resolvedTarget)) {
       throw _invalidArgument(target, 'Cannot move a path into itself');
     }
-    if (await delegate.type(targetStr, followLinks: false) !=
+    if (await delegate.type(resolvedTarget, followLinks: false) !=
         fs.FileSystemEntityType.notFound) {
-      await _delete(target, recursive: true, mustExist: false);
+      await _delete(
+        Path.parse(resolvedTarget, context: context),
+        recursive: true,
+        mustExist: false,
+      );
     }
     if (type == fs.FileSystemEntityType.link) {
-      await delegate.link(sourceStr).rename(targetStr);
+      await delegate.link(resolvedSource).rename(resolvedTarget);
     } else if (type == fs.FileSystemEntityType.directory) {
-      await delegate.directory(sourceStr).rename(targetStr);
+      await delegate.directory(resolvedSource).rename(resolvedTarget);
     } else {
-      await delegate.file(sourceStr).rename(targetStr);
+      await delegate.file(resolvedSource).rename(resolvedTarget);
     }
   }
 
@@ -408,7 +424,15 @@ final class FsShimFileSystem implements FileSystem {
     if (type == fs.FileSystemEntityType.directory) throw _isADirectory(source);
     if (type != fs.FileSystemEntityType.file) throw _notAFile(source);
     if (delegate.path.equals(sourceStr, targetStr)) return;
-    if (await _isLinkTo(sourceStr, targetStr)) return;
+    final resolvedSource = await _resolvePathString(
+      sourceStr,
+      followFinalLink: true,
+    );
+    final resolvedTarget = await _resolvePathString(
+      targetStr,
+      followFinalLink: true,
+    );
+    if (delegate.path.equals(resolvedSource, resolvedTarget)) return;
     if (await delegate.type(targetStr) == fs.FileSystemEntityType.directory) {
       throw _isADirectory(target);
     }
@@ -446,28 +470,68 @@ final class FsShimFileSystem implements FileSystem {
     }
   }
 
-  /// Whether [target] is a symbolic link that points to [source].
-  Future<bool> _isLinkTo(String source, String target) async {
-    if (await delegate.type(target, followLinks: false) !=
-        fs.FileSystemEntityType.link) {
-      return false;
-    }
+  Future<String> _resolvePathString(
+    String path, {
+    required bool followFinalLink,
+  }) async {
     final context = delegate.path;
-    try {
-      final linkTarget = await delegate.link(target).target();
-      final resolved = context.isAbsolute(linkTarget)
-          ? linkTarget
-          : context.join(context.dirname(target), linkTarget);
-      final sourceAbsolute = context.isAbsolute(source)
-          ? source
-          : context.join(currentDirectory.toString(), source);
-      return context.equals(
-        context.normalize(resolved),
-        context.normalize(sourceAbsolute),
-      );
-    } on fs.FileSystemException {
-      return false;
+    final absolute = context.isAbsolute(path)
+        ? context.normalize(path)
+        : context.normalize(context.join(currentDirectory.toString(), path));
+    final root = context.rootPrefix(absolute);
+    var current = root;
+    var pending = context
+        .split(absolute.substring(root.length))
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    var index = 0;
+    var hops = 0;
+    while (index < pending.length) {
+      final segment = pending[index++];
+      if (segment.isEmpty || segment == '.') continue;
+      if (segment == '..') {
+        if (!context.equals(current, root)) {
+          current = context.dirname(current);
+        }
+        continue;
+      }
+      final candidate = context.join(current, segment);
+      final type = await delegate.type(candidate, followLinks: false);
+      if (type == fs.FileSystemEntityType.notFound) {
+        var result = candidate;
+        while (index < pending.length) {
+          final rest = pending[index++];
+          if (rest == '..') {
+            if (!context.equals(result, root)) result = context.dirname(result);
+          } else if (rest.isNotEmpty && rest != '.') {
+            result = context.join(result, rest);
+          }
+        }
+        return context.normalize(result);
+      }
+      final isFinal = index == pending.length;
+      if (type == fs.FileSystemEntityType.link &&
+          (followFinalLink || !isFinal)) {
+        if (++hops > 40) return absolute;
+        final linkTarget = await delegate.link(candidate).target();
+        final List<String> targetSegments;
+        if (context.isAbsolute(linkTarget)) {
+          final normalized = context.normalize(linkTarget);
+          final targetRoot = context.rootPrefix(normalized);
+          current = targetRoot;
+          targetSegments = context.split(
+            normalized.substring(targetRoot.length),
+          );
+        } else {
+          targetSegments = context.split(linkTarget);
+        }
+        pending = <String>[...targetSegments, ...pending.sublist(index)];
+        index = 0;
+        continue;
+      }
+      current = candidate;
     }
+    return context.normalize(current);
   }
 
   @override

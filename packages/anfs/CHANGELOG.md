@@ -1,3 +1,8 @@
+## Unreleased
+
+- Fixed `atomicMove` guards so moves through symbolic-link parent directories cannot bypass same-path and ancestor checks (which could previously delete the target directory or source before a failed rename). Moving a path through a symlink directory alias now operates on the resolved path.
+- Improved `copy` same-file detection for source symlinks and symlink-directory aliases, and hardened ZIP random-access range checks against integer overflow.
+
 ## 0.9.0
 
 - Added Okio-style streaming APIs to `FileHandle`: `source({int fileOffset = 0})`, `sink({int fileOffset = 0})`, `appendingSink()`, `position(Object stream)`, and `reposition(Object stream, int position)`. Streams have independent positions and share the handle's serialized operation queue; sinks write without truncating, and `appendingSink` captures the file length at creation.

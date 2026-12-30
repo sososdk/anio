@@ -572,11 +572,13 @@ sink, or handle, or writing through a read-only handle, throws `StateError`.
 - `atomicMove` deletes an existing target before renaming the source. The two
   steps are not atomic together, moves across volumes fail, and moving a path
   into its own ancestor or into itself throws a `FileSystemException` without
-  touching the target.
+  touching the target. Parent-directory symbolic links are resolved for these
+  guards, so moves through symlink directory aliases are also covered.
 - `copy` copies file bytes only (no metadata) and is not atomic: a failure may
-  leave the target incomplete. Copying a file onto itself or onto a symbolic
-  link pointing to it is a no-op; hard links and aliases on case-insensitive
-  file systems are not detected.
+  leave the target incomplete. Copying a file onto itself (including via a
+  source symlink or symbolic-link directory alias) or onto a symbolic link
+  pointing to it is a no-op; hard links and aliases on case-insensitive file
+  systems are not detected.
 - `mustCreate` and `mustExist` are check-then-open checks, not atomic.
   `sink` and `appendingSink` verify that the parent directory exists before
   opening the file.

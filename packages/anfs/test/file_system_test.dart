@@ -302,6 +302,29 @@ void main() {
     });
   });
 
+  test('checks aliases through symbolic-link parent directories', () async {
+    final dir = path('/books');
+    final file = dir / 'x.txt';
+    await fs.createDirectories(dir);
+    await fs.write(file, (s) => s.writeString('keep'));
+    await fs.write(dir / 'other.txt', (s) => s.writeString('other'));
+    await fs.createSymlink(path('/alias'), dir);
+
+    await expectLater(
+      fs.atomicMove(path('/alias/x.txt'), dir),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await fs.read(file, (s) => s.readString()), 'keep');
+    expect(await fs.read(dir / 'other.txt', (s) => s.readString()), 'other');
+
+    await fs.atomicMove(path('/alias/x.txt'), file);
+    expect(await fs.read(file, (s) => s.readString()), 'keep');
+
+    await fs.atomicMove(path('/alias/x.txt'), dir / 'moved.txt');
+    expect(await fs.exists(file), isFalse);
+    expect(await fs.read(dir / 'moved.txt', (s) => s.readString()), 'keep');
+  });
+
   group('copy', () {
     test('copies file bytes and replaces an existing target', () async {
       await fs.write(path('/a.txt'), (s) => s.writeString('hello world'));
@@ -367,6 +390,25 @@ void main() {
       final metadata = await fs.metadata(link, followLinks: false);
       expect(metadata.isSymlink, isTrue);
     });
+
+    test(
+      'detects same-file aliases through symlink directories and source links',
+      () async {
+        final dir = path('/data');
+        final file = dir / 'file.txt';
+        await fs.createDirectories(dir);
+        await fs.write(file, (s) => s.writeString('payload'));
+        await fs.createSymlink(path('/dir-link'), dir);
+        await fs.createSymlink(path('/file-link'), file);
+
+        await fs.copy(file, path('/dir-link/file.txt'));
+        expect(await fs.read(file, (s) => s.readString()), 'payload');
+        await fs.copy(path('/file-link'), file);
+        expect(await fs.read(file, (s) => s.readString()), 'payload');
+        await fs.copy(file, path('/file-link'));
+        expect(await fs.read(file, (s) => s.readString()), 'payload');
+      },
+    );
   });
 
   group('canonicalize and symlinks', () {

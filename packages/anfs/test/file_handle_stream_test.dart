@@ -817,9 +817,7 @@ void main() {
       Path.parse('/fault-append.bin', context: faultFs2.path),
     );
     final appendFuture = h2.appendingSink();
-    final handleCloseFuture = h2.close();
-    await handleCloseFuture;
-    await expectLater(
+    final appendExpectation = expectLater(
       appendFuture,
       throwsA(
         isA<StateError>().having(
@@ -829,6 +827,8 @@ void main() {
         ),
       ),
     );
+    await h2.close();
+    await appendExpectation;
     expect(faults2.fileClosed, isTrue);
   });
 }
