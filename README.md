@@ -60,12 +60,14 @@ Publishing is automated by `.github/workflows/publish.yml` using pub.dev
 OIDC automated publishing. The workflow runs when a `<package>-v<version>` tag
 is pushed (for example `anio-v3.1.0`), verifies the tag matches the package
 name and `pubspec.yaml` version, runs analysis and tests for that package, and
-publishes only that package to pub.dev.
+publishes only that package to pub.dev. Packages with `publish_to: none` are
+skipped; **`anepub` is not published to pub.dev** (`publish_to: none`) and
+Melos also skips it during publish.
 
-One-time setup on pub.dev: for each package, open its admin page and enable
-**Automated publishing** with GitHub repository `sososdk/anio` and tag pattern
-`<package>-v*` (for example `anio-v*`). The workflow uses `id-token: write`;
-no pub.dev token secret is required.
+One-time setup on pub.dev: for each published package (excluding `anepub`),
+open its admin page and enable **Automated publishing** with GitHub repository
+`sososdk/anio` and tag pattern `<package>-v*` (for example `anio-v*`).
+The workflow uses `id-token: write`; no pub.dev token secret is required.
 
 To cut a release from `master`:
 
@@ -74,10 +76,9 @@ dart run melos version
 git push --follow-tags
 ```
 
-For the first release of all packages, push tags in dependency order
-(`anio`, `anzip`, `anfs`, `disk_cache`, `disk_cache_manager`, `anepub`,
-`anio_example`) so each dependency is available on pub.dev before its
-dependents are published.
+For the first release of all published packages, push tags in dependency order
+(`anio`, `anzip`, `anfs`, `disk_cache`, `disk_cache_manager`) so each dependency
+is available on pub.dev before its dependents are published.
 
 ## Adding a package
 

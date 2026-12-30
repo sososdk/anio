@@ -4,6 +4,7 @@ version: 2.0.0
 homepage: https://github.com/sososdk/anio/tree/master/packages/anepub
 repository: https://github.com/sososdk/anio
 issue_tracker: https://github.com/sososdk/anio/issues
+publish_to: none
 
 environment:
   sdk: ^3.12.0

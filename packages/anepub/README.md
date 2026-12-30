@@ -1,5 +1,7 @@
 # anepub
 
+Note: `anepub` is not published to pub.dev (`publish_to: none`).
+
 Pure Dart, cross-platform, asynchronous EPUB 2 and EPUB 3 reader and writer,
 modeled on [VersOne.Epub](https://github.com/vers-one/EpubReader) and built on
 [`anzip`](../anzip), [`anio`](../anio), and `package:xml`.

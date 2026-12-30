@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Set `publish_to: none` so `anepub` is not published to pub.dev (Melos and the tag-based publish workflow also skip it).
+
 - Split hrefs at `#` before percent-decoding and after encoding so literal `#` in file names (for example `%23`) and `?`/`&` reserved path characters work in navigation, guide covers, and writer round-trips.
 - Prevented writer-generated manifest navigation/item/cover IDs and metadata IDs from colliding with existing OPF XML IDs, and preserved unrecognized manifest/spine/link property tokens on round-trip.
 - Made `EpubBookBuilder` auto-generated chapter/resource/identifier/cover IDs avoid metadata IDs, and matched remote covers (including encoded URIs) using their original raw remote URL.

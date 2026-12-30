@@ -38,6 +38,13 @@ jobs:
             echo "::error::Package '$package' was not found at $pubspec."
             exit 1
           fi
+          publish_to="$(awk '/^publish_to:/ {print $2; exit}' "$pubspec")"
+          if [[ "$publish_to" == "none" ]]; then
+            echo "::notice::Package '$package' has publish_to: none and will not be published."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
           pubspec_name="$(awk '/^name:/ {print $2; exit}' "$pubspec")"
           pubspec_version="$(awk '/^version:/ {print $2; exit}' "$pubspec")"
           if [[ "$pubspec_name" != "$package" ]]; then
@@ -52,15 +59,19 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install workspace dependencies
+        if: ${{ steps.package.outputs.skip != 'true' }}
         run: dart pub get
 
       - name: Analyze package
+        if: ${{ steps.package.outputs.skip != 'true' }}
         run: dart analyze packages/${{ steps.package.outputs.name }} --fatal-infos --fatal-warnings
 
       - name: Test package
+        if: ${{ steps.package.outputs.skip != 'true' }}
         working-directory: packages/${{ steps.package.outputs.name }}
         run: dart test
 
       - name: Publish to pub.dev
+        if: ${{ steps.package.outputs.skip != 'true' }}
         working-directory: packages/${{ steps.package.outputs.name }}
         run: dart pub publish --force
