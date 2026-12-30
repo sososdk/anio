@@ -97,24 +97,29 @@ final class HuffmanDecoder {
   /// or the stream ends in the middle of a code.
   int? decode(BitReader reader, {required bool endOfInput}) {
     final mark = reader.mark();
-    if (!reader.ensureBits(maxBits)) {
-      if (!endOfInput) {
-        reader.restore(mark);
-        return null;
+    if (reader.ensureBits(maxBits)) {
+      final entry = _table[reader.peekBits(_tableBits)];
+      if (entry != 0) {
+        final length = entry >>> 16;
+        reader.readBits(length);
+        return entry & 0xFFFF;
       }
+    } else {
       reader.restore(mark);
-      if (!reader.ensureBits(1)) {
+      if (!reader.hasRemainingData) {
+        if (!endOfInput) return null;
         throw const FormatException('Unexpected end of deflate stream');
       }
+    }
+    try {
       return _decodeBitwise(reader);
+    } on FormatException catch (error) {
+      reader.restore(mark);
+      if (!endOfInput && error.message == 'Truncated Huffman code') {
+        return null;
+      }
+      rethrow;
     }
-    final entry = _table[reader.peekBits(_tableBits)];
-    if (entry != 0) {
-      final length = entry >>> 16;
-      reader.readBits(length);
-      return entry & 0xFFFF;
-    }
-    return _decodeBitwise(reader);
   }
 
   int _decodeBitwise(BitReader reader) {

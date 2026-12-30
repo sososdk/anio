@@ -516,7 +516,8 @@ void main() {
       expect(value.length, 10000);
       expect(value[0], 0);
       expect(value[100], 100);
-      expect(value[9000], 9000 % 256 >= 128 ? 9000 % 256 - 256 : 9000 % 256);
+      expect(value[9000], 9000 % 256);
+      expect(value[8447], 255);
       expect(value.toByteArray(), source);
       expect(value.substring(100, 200).toByteArray(), source.sublist(100, 200));
       expect(value.rangeEquals(500, value, 500, 100), isTrue);

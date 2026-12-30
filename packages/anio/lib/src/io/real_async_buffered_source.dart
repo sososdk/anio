@@ -295,18 +295,18 @@ final class RealAsyncBufferedSource
     });
   }
 
-  String _decodeString(convert.Encoding encoding, [int? byteCount]) {
+  String _decodeString(convert.Encoding? encoding, [int? byteCount]) {
     final count = byteCount ?? _buffer.length;
     if (count == 0) return '';
     final bytes = _buffer.readByteArray(byteCount: count);
-    return encoding is convert.Utf8Codec
+    return encoding == null || identical(encoding, _anioUtf8Encoding)
         ? ByteString.of(bytes).utf8()
         : encoding.decode(bytes);
   }
 
   @override
   Future<String> readString({
-    convert.Encoding encoding = convert.utf8,
+    convert.Encoding encoding = _anioUtf8Encoding,
     int? byteCount,
   }) async {
     checkOpen();
@@ -332,7 +332,7 @@ final class RealAsyncBufferedSource
         final before = _buffer.length;
         final result = await _readFromSource();
         if (result == -1) {
-          if (_buffer.isNotEmpty) return _decodeString(convert.utf8);
+          if (_buffer.isNotEmpty) return _decodeString(null);
           return null;
         }
         searchFrom = before;
@@ -345,44 +345,52 @@ final class RealAsyncBufferedSource
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
     checkOpen();
     return _queueRead(() async {
-      final scanLength = limit == null ? null : limit + 1;
       var searchFrom = 0;
       while (true) {
-        final searchEnd = scanLength == null
+        final searchEnd = limit == null
             ? _buffer.length
-            : _min(_buffer.length, scanLength);
+            : (_buffer.length <= limit ? _buffer.length : limit + 1);
         final newline = _buffer.indexOf(
           0x0A,
           fromIndex: searchFrom,
           toIndex: searchEnd,
         );
         if (newline != -1) return _consumeLine(newline);
-        if (scanLength != null) {
-          if (_buffer.length >= scanLength) {
-            if (await _requestNow(scanLength + 1) &&
-                _buffer._byteAt(limit!) == 0x0D &&
-                _buffer._byteAt(scanLength) == 0x0A) {
-              return _consumeLine(scanLength);
-            }
-            _throwLineNotFound(limit);
-          }
-          if (!await _requestNow(scanLength)) _throwLineNotFound(limit);
-        } else {
+        if (limit == null) {
           final before = _buffer.length;
           if (!await _requestNow(before + 1)) _throwLineNotFound(null);
           searchFrom = before;
+          continue;
         }
+        if (_buffer.length > limit) {
+          if (_buffer._byteAt(limit) == 0x0D) {
+            final lfIndex = limit + 1;
+            final nextCount = lfIndex + 1;
+            if (nextCount > lfIndex &&
+                await _requestNow(nextCount) &&
+                _buffer._byteAt(lfIndex) == 0x0A) {
+              return _consumeLine(lfIndex);
+            }
+          }
+          _throwLineNotFound(limit);
+        }
+        final before = _buffer.length;
+        final nextCount = before + 1;
+        if (nextCount <= before || !(await _requestNow(nextCount))) {
+          _throwLineNotFound(limit);
+        }
+        searchFrom = before;
       }
     });
   }
 
   String _consumeLine(int newline) {
     if (newline > 0 && _buffer._byteAt(newline - 1) == 0x0D) {
-      final result = _decodeString(convert.utf8, newline - 1);
+      final result = _decodeString(null, newline - 1);
       _buffer.skip(2);
       return result;
     }
-    final result = _decodeString(convert.utf8, newline);
+    final result = _decodeString(null, newline);
     _buffer.skip(1);
     return result;
   }
@@ -410,7 +418,10 @@ final class RealAsyncBufferedSource
       } else if (b0 & 0xF8 == 0xF0) {
         needed = 4;
       }
-      await _requireNow(needed);
+      for (var i = 1; i < needed; i++) {
+        if (!await _requestNow(i + 1)) break;
+        if (_buffer._byteAt(i) & 0xC0 != 0x80) break;
+      }
       return _buffer.readUtf8CodePoint();
     });
   }
@@ -481,6 +492,7 @@ final class RealAsyncBufferedSource
     int fromIndex,
     int? toIndex,
   ) async {
+    if (toIndex != null && fromIndex >= toIndex) return -1;
     var from = fromIndex;
     while (true) {
       final result =
@@ -547,14 +559,20 @@ final class RealAsyncBufferedSource
     return _queueRead(() async {
       final count = byteCount ?? bytes.length - bytesOffset;
       if (count < 0 || offset < 0 || bytesOffset < 0) return false;
-      if (bytesOffset + count > bytes.length) return false;
+      if (bytesOffset > bytes.length || count > bytes.length - bytesOffset) {
+        return false;
+      }
       if (count == 0) return await _requestNow(offset);
-      return await _indexOfBytesNow(
-            bytes.substring(bytesOffset, bytesOffset + count),
-            offset,
-            offset + 1,
-          ) !=
-          -1;
+      final targetCount = offset + count;
+      if (targetCount < offset || !await _requestNow(targetCount)) {
+        return false;
+      }
+      return _buffer.rangeEquals(
+        offset,
+        bytes,
+        bytesOffset: bytesOffset,
+        byteCount: count,
+      );
     });
   }
 

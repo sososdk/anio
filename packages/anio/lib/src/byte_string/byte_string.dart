@@ -1,5 +1,20 @@
 part of '../../anio.dart';
 
+final class _AnioUtf8Encoding extends convert.Encoding {
+  const _AnioUtf8Encoding();
+
+  @override
+  String get name => 'utf-8';
+
+  @override
+  convert.Converter<String, List<int>> get encoder => convert.utf8.encoder;
+
+  @override
+  convert.Converter<List<int>, String> get decoder => convert.utf8.decoder;
+}
+
+const _anioUtf8Encoding = _AnioUtf8Encoding();
+
 const String _hexDigits = '0123456789abcdef';
 
 Uint8List _encodeUtf8(String string) {
@@ -168,9 +183,7 @@ class ByteString with Iterable<int> implements Comparable<ByteString> {
 
   /// Encodes [string] using [encoding].
   factory ByteString.encodeString(String string, convert.Encoding encoding) =>
-      encoding is convert.Utf8Codec
-          ? ByteString._(_encodeUtf8(string))
-          : ByteString.of(encoding.encode(string));
+      ByteString.of(encoding.encode(string));
 
   /// Decodes [hex], which contains two case-insensitive hex characters per
   /// byte.
@@ -641,8 +654,7 @@ class ByteString with Iterable<int> implements Comparable<ByteString> {
   }
 
   /// Decodes these bytes using [encoding].
-  String string(convert.Encoding encoding) =>
-      encoding is convert.Utf8Codec ? utf8() : encoding.decode(toBytes());
+  String string(convert.Encoding encoding) => encoding.decode(toBytes());
 
   /// Returns the MD5 hash of these bytes.
   ///

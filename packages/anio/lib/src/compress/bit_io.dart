@@ -58,9 +58,22 @@ final class ByteQueue {
 
   /// Restores a position previously returned by [mark].
   void restore(ByteQueueMark mark) {
+    if (mark.chunkIndex >= _chunks.length) {
+      _index = _chunks.length;
+      _offset = 0;
+      _length = 0;
+      return;
+    }
     _index = mark.chunkIndex;
     _offset = mark.offset;
-    _length = mark.length;
+    var length = 0;
+    for (var i = mark.chunkIndex; i < _chunks.length; i++) {
+      final start = i == mark.chunkIndex ? mark.offset : 0;
+      if (start < _chunks[i].length) {
+        length += _chunks[i].length - start;
+      }
+    }
+    _length = length;
   }
 
   /// Discards all queued bytes.
@@ -129,6 +142,7 @@ final class BitReader {
   /// available. [count] must be between 0 and 16.
   bool ensureBits(int count) {
     assert(count >= 0 && count <= 16);
+    if (_bitCount + _queue.length * 8 < count) return false;
     while (_bitCount < count) {
       final byte = _queue.readByte();
       if (byte == null) return false;

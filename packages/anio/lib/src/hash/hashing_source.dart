@@ -4,7 +4,7 @@ part of '../../anio.dart';
 ///
 /// The [hash] getter returns the hash of the bytes read since creation or the
 /// previous [hash] call and resets the hash state.
-final class HashingSource implements Source {
+final class HashingSource with CloseGuard implements Source {
   /// Creates a hashing source that hashes bytes from [source] with [function].
   HashingSource(Source source, HashFunction function)
       : _source = source,
@@ -60,6 +60,7 @@ final class HashingSource implements Source {
 
   @override
   int read(Buffer sink, int byteCount) {
+    checkOpen();
     final before = sink.length;
     final readCount = _source.read(sink, byteCount);
     if (readCount > 0) _hashRange(sink, before, before + readCount);
@@ -67,14 +68,17 @@ final class HashingSource implements Source {
   }
 
   @override
-  void close() => _source.close();
+  void close() {
+    if (!beginClose()) return;
+    _source.close();
+  }
 }
 
 /// An asynchronous source that hashes the bytes it supplies.
 ///
 /// The [hash] getter returns the hash of the bytes read since creation or the
 /// previous [hash] call and resets the hash state.
-final class AsyncHashingSource implements AsyncSource {
+final class AsyncHashingSource with CloseGuard implements AsyncSource {
   /// Creates a hashing source that hashes bytes from [source] with [function].
   AsyncHashingSource(AsyncSource source, HashFunction function)
       : _source = source,
@@ -132,6 +136,7 @@ final class AsyncHashingSource implements AsyncSource {
 
   @override
   Future<int> read(Buffer sink, int byteCount) async {
+    checkOpen();
     final before = sink.length;
     final readCount = await _source.read(sink, byteCount);
     if (readCount > 0) _hashRange(sink, before, before + readCount);
@@ -139,5 +144,5 @@ final class AsyncHashingSource implements AsyncSource {
   }
 
   @override
-  Future<void> close() => _source.close();
+  Future<void> close() => closeOnce(_source.close);
 }

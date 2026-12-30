@@ -23,6 +23,7 @@ final class DartDeflateEngine implements DeflateEngine {
   final int _level;
   final BitWriter _writer = BitWriter();
   final List<int> _pending = <int>[];
+  int _pendingOffset = 0;
   Uint8List _history = Uint8List(0);
   bool _finishedInput = false;
   bool _finalEmitted = false;
@@ -42,6 +43,12 @@ final class DartDeflateEngine implements DeflateEngine {
     if (_finishedInput) throw StateError('input already finished');
     RangeError.checkValidRange(start, end, data.length);
     if (start == end) return;
+    if (_pendingOffset > 0 &&
+        (_pendingOffset * 2 >= _pending.length ||
+            _pendingOffset >= 4 * _blockSize)) {
+      _pending.removeRange(0, _pendingOffset);
+      _pendingOffset = 0;
+    }
     if (start == 0 && end == data.length) {
       _pending.addAll(data);
     } else {
@@ -62,9 +69,15 @@ final class DartDeflateEngine implements DeflateEngine {
   Uint8List? pump() {
     if (_closed) throw StateError('deflater is closed');
     if (_done) return null;
-    if (_pending.length >= _blockSize) {
-      final block = Uint8List.fromList(_pending.sublist(0, _blockSize));
-      _pending.removeRange(0, _blockSize);
+    final pendingLength = _pending.length - _pendingOffset;
+    if (pendingLength >= _blockSize) {
+      final end = _pendingOffset + _blockSize;
+      final block = Uint8List.fromList(_pending.sublist(_pendingOffset, end));
+      _pendingOffset = end;
+      if (_pendingOffset == _pending.length) {
+        _pending.clear();
+        _pendingOffset = 0;
+      }
       _compressBlock(block, finalBlock: false);
       final output = _writer.takeBytes();
       if (output.isEmpty) return pump();
@@ -72,8 +85,11 @@ final class DartDeflateEngine implements DeflateEngine {
     }
     if (_finishedInput) {
       if (!_finalEmitted) {
-        final block = Uint8List.fromList(_pending);
+        final block = Uint8List.fromList(
+          _pending.sublist(_pendingOffset, _pending.length),
+        );
         _pending.clear();
+        _pendingOffset = 0;
         _compressBlock(block, finalBlock: true);
         _finalEmitted = true;
         final output = _writer.takeBytes(align: true);
@@ -522,9 +538,10 @@ final class DartDeflateEngine implements DeflateEngine {
   Uint8List syncFlush() {
     if (_closed) throw StateError('deflater is closed');
     if (_finishedInput || _done) throw StateError('input already finished');
-    if (_pending.isNotEmpty) {
-      final all = Uint8List.fromList(_pending);
+    if (_pendingOffset < _pending.length) {
+      final all = Uint8List.fromList(_pending.sublist(_pendingOffset));
       _pending.clear();
+      _pendingOffset = 0;
       var offset = 0;
       while (offset < all.length) {
         final end =
@@ -544,6 +561,7 @@ final class DartDeflateEngine implements DeflateEngine {
     _closed = true;
     _done = true;
     _pending.clear();
+    _pendingOffset = 0;
     _history = Uint8List(0);
     _writer.clear();
   }

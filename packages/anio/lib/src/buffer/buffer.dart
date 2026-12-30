@@ -422,7 +422,7 @@ final class Buffer implements BufferedSource, BufferedSink {
   @override
   void writeString(
     String value, {
-    convert.Encoding encoding = convert.utf8,
+    convert.Encoding encoding = _anioUtf8Encoding,
     int start = 0,
     int? end,
   }) {
@@ -431,7 +431,7 @@ final class Buffer implements BufferedSource, BufferedSink {
     final substring = start == 0 && endIndex == value.length
         ? value
         : value.substring(start, endIndex);
-    if (encoding is convert.Utf8Codec) {
+    if (identical(encoding, _anioUtf8Encoding)) {
       writeBytes(_encodeUtf8(substring));
     } else {
       writeBytes(Uint8List.fromList(encoding.encode(substring)));
@@ -733,7 +733,7 @@ final class Buffer implements BufferedSource, BufferedSink {
   /// decodes them with [encoding].
   @override
   String readString({
-    convert.Encoding encoding = convert.utf8,
+    convert.Encoding encoding = _anioUtf8Encoding,
     int? byteCount,
   }) {
     final count = byteCount ?? _size;
@@ -741,7 +741,7 @@ final class Buffer implements BufferedSource, BufferedSink {
     if (count > _size) throw const EOFException();
     if (count == 0) return '';
     final bytes = readByteArray(byteCount: count);
-    return encoding is convert.Utf8Codec
+    return identical(encoding, _anioUtf8Encoding)
         ? ByteString.of(bytes).utf8()
         : encoding.decode(bytes);
   }
@@ -766,15 +766,17 @@ final class Buffer implements BufferedSource, BufferedSink {
   @override
   String readUtf8LineStrict({int? limit}) {
     if (limit != null) RangeError.checkNotNegative(limit, 'limit');
-    final scanLength = limit == null ? null : limit + 1;
-    final searchEnd = scanLength == null ? _size : _min(_size, scanLength);
+    final searchEnd =
+        limit == null ? _size : (_size <= limit ? _size : limit + 1);
     final newline = indexOf(0x0A, fromIndex: 0, toIndex: searchEnd);
     if (newline != -1) return _readUtf8LineAt(newline);
-    if (limit != null &&
-        scanLength! < _size &&
-        _byteAt(scanLength - 1) == 0x0D &&
-        _byteAt(scanLength) == 0x0A) {
-      return _readUtf8LineAt(scanLength);
+    if (limit != null && _size > limit) {
+      if (_byteAt(limit) == 0x0D) {
+        final lfIndex = limit + 1;
+        if (lfIndex < _size && _byteAt(lfIndex) == 0x0A) {
+          return _readUtf8LineAt(lfIndex);
+        }
+      }
     }
     final shownLimit = limit == null ? _size : _min(_size, limit);
     throw EOFException(
@@ -855,14 +857,14 @@ final class Buffer implements BufferedSource, BufferedSink {
       skip(1);
       return 0xFFFD;
     }
-    if (_size < byteCount) {
-      throw EOFException(
-        'size < $byteCount: $_size '
-        '(to read code point prefixed 0x${b0.toRadixString(16)})',
-      );
-    }
     var codePoint = initial;
     for (var i = 1; i < byteCount; i++) {
+      if (_size <= i) {
+        throw EOFException(
+          'size < $byteCount: $_size '
+          '(to read code point prefixed 0x${b0.toRadixString(16)})',
+        );
+      }
       final byte = _byteAt(i);
       if (byte & 0xC0 == 0x80) {
         codePoint = (codePoint << 6) | (byte & 0x3F);
@@ -1056,11 +1058,46 @@ final class Buffer implements BufferedSource, BufferedSink {
   /// Returns the number of leading bytes shared with [other].
   int commonPrefixLength(Buffer other) {
     final max = _min(_size, other._size);
-    var i = 0;
-    while (i < max && _byteAt(i) == other._byteAt(i)) {
-      i++;
+    if (identical(this, other) || max == 0) return max;
+    var remaining = max;
+    var left = _head;
+    var right = other._head;
+    var leftPos = left?.pos ?? 0;
+    var rightPos = right?.pos ?? 0;
+    while (remaining > 0 && left != null && right != null) {
+      final leftLength = left.limit - leftPos;
+      if (leftLength <= 0) {
+        left = left.next == _head ? null : left.next;
+        if (left != null) leftPos = left.pos;
+        continue;
+      }
+      final rightLength = right.limit - rightPos;
+      if (rightLength <= 0) {
+        right = right.next == other._head ? null : right.next;
+        if (right != null) rightPos = right.pos;
+        continue;
+      }
+      final count = _min(remaining, _min(leftLength, rightLength));
+      final leftData = left.data;
+      final rightData = right.data;
+      for (var i = 0; i < count; i++) {
+        if (leftData[leftPos + i] != rightData[rightPos + i]) {
+          return max - remaining + i;
+        }
+      }
+      leftPos += count;
+      rightPos += count;
+      remaining -= count;
+      if (leftPos == left.limit) {
+        left = left.next == _head ? null : left.next;
+        if (left != null) leftPos = left.pos;
+      }
+      if (rightPos == right.limit) {
+        right = right.next == other._head ? null : right.next;
+        if (right != null) rightPos = right.pos;
+      }
     }
-    return i;
+    return max - remaining;
   }
 
   /// Returns an immutable [ByteString] sharing this buffer's segments.
@@ -1216,10 +1253,7 @@ final class Buffer implements BufferedSource, BufferedSink {
     if (identical(this, other)) return true;
     if (other is! Buffer) return false;
     if (_size != other._size) return false;
-    for (var i = 0; i < _size; i++) {
-      if (_byteAt(i) != other._byteAt(i)) return false;
-    }
-    return true;
+    return commonPrefixLength(other) == _size;
   }
 
   @override

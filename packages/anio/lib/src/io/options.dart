@@ -82,15 +82,20 @@ final class TypedOptions<T> extends ListBase<T> {
   /// Creates typed options from [values], encoding each value once with
   /// [encode] in iteration order.
   ///
-  /// Throws an [ArgumentError] if two encoded values are equal or encode to an
-  /// empty byte string.
+  /// Throws an [ArgumentError] if [values] contains `null`, or if two encoded
+  /// values are equal or encode to an empty byte string. Rejecting `null` keeps
+  /// a selected value distinguishable from a `null` returned on a miss.
   factory TypedOptions.of(
     Iterable<T> values,
     ByteString Function(T value) encode,
   ) {
     final copiedValues = List<T>.unmodifiable(values);
     final encoded = <ByteString>[
-      for (final value in copiedValues) encode(value),
+      for (final value in copiedValues)
+        if (value == null)
+          throw ArgumentError.value(value, 'values', 'must not contain null')
+        else
+          encode(value),
     ];
     return TypedOptions._(copiedValues, Options.of(encoded));
   }
@@ -182,6 +187,10 @@ int _selectBufferedFallback(
   BufferedSource source,
   Options options,
 ) {
+  if (options.isEmpty) {
+    source.request(0);
+    return -1;
+  }
   final index = _walkOptionsSync(
     options._root,
     source.request,
@@ -195,6 +204,10 @@ Future<int> _selectAsyncBufferedFallback(
   AsyncBufferedSource source,
   Options options,
 ) async {
+  if (options.isEmpty) {
+    await source.request(0);
+    return -1;
+  }
   final index = await _walkOptionsAsync(
     options._root,
     source.request,

@@ -164,6 +164,11 @@ final text = await source.readString(encoding: latin1, byteCount: 10);
 final strictLine = await source.readUtf8LineStrict(limit: 80);
 ```
 
+Omitting `encoding` uses anio's replacement UTF-8 semantics; passing a codec
+explicitly (including `Utf8Codec(allowMalformed: false)`) uses that codec's
+settings directly. `ByteString.string(codec)` and `ByteString.encodeString`
+likewise use the requested codec directly.
+
 ### Writing to a stream
 
 ```dart
@@ -266,7 +271,9 @@ if (buffer.select(methods) == 1) {
 
 When nothing matches (`-1` or `null`), no bytes are consumed from the logical
 source: bytes read ahead stay in the internal buffer. An empty `Options` list
-returns `-1` without touching the source. `Buffer`, `RealBufferedSource`, and
+returns `-1` without reading bytes (it still checks closed state). `TypedOptions`
+rejects `null` values so a `null` result unambiguously means a miss. `Buffer`,
+`RealBufferedSource`, and
 `RealAsyncBufferedSource` implement `select`/`selectTyped` as atomic instance
 methods (for `RealAsyncBufferedSource`, inside a single queued operation).
 When called through an interface extension on a custom `BufferedSource` or

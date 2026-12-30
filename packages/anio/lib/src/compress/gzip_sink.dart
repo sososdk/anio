@@ -118,7 +118,11 @@ final class GzipSink with CloseGuard implements Sink {
       }
     }
     try {
-      _sink.close();
+      if (_failed && _sink is RealBufferedSink) {
+        (_sink)._closeWithoutEmitting();
+      } else {
+        _sink.close();
+      }
     } catch (error, stackTrace) {
       firstError ??= error;
       firstStack ??= stackTrace;
@@ -232,7 +236,11 @@ final class AsyncGzipSink with CloseGuard implements AsyncSink {
           }
         }
         try {
-          await _sink.close();
+          if (_failed && _sink is RealAsyncBufferedSink) {
+            await (_sink)._closeWithoutEmitting();
+          } else {
+            await _sink.close();
+          }
         } catch (error, stackTrace) {
           firstError ??= error;
           firstStack ??= stackTrace;

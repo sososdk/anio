@@ -67,9 +67,10 @@ abstract interface class AsyncBufferedSource implements AsyncSource {
   Future<int> readHexadecimalUnsignedLong();
 
   /// Reads [byteCount] bytes, or all remaining bytes when omitted, and decodes
-  /// them with [encoding].
+  /// them with [encoding]. When omitted, anio's UTF-8 decoding is used; an
+  /// explicit codec is used directly.
   Future<String> readString({
-    convert.Encoding encoding = convert.utf8,
+    convert.Encoding encoding = _anioUtf8Encoding,
     int? byteCount,
   });
 

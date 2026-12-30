@@ -100,7 +100,7 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
   @override
   Future<void> writeString(
     String value, {
-    convert.Encoding encoding = convert.utf8,
+    convert.Encoding encoding = _anioUtf8Encoding,
     int start = 0,
     int? end,
   }) =>
@@ -220,6 +220,13 @@ final class RealAsyncBufferedSink with CloseGuard implements AsyncBufferedSink {
       Error.throwWithStackTrace(firstError, firstStack!);
     }
   }
+
+  Future<void> _closeWithoutEmitting() => closeOnce(
+        () => _queue.schedule(() async {
+          _buffer.clear();
+          await _sink.close();
+        }),
+      );
 
   @override
   String toString() => 'buffered($_sink)';

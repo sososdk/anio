@@ -72,7 +72,7 @@ final class RealBufferedSink with CloseGuard implements BufferedSink {
   @override
   void writeString(
     String value, {
-    convert.Encoding encoding = convert.utf8,
+    convert.Encoding encoding = _anioUtf8Encoding,
     int start = 0,
     int? end,
   }) {
@@ -179,6 +179,12 @@ final class RealBufferedSink with CloseGuard implements BufferedSink {
     if (firstError != null) {
       Error.throwWithStackTrace(firstError, firstStack!);
     }
+  }
+
+  void _closeWithoutEmitting() {
+    if (!beginClose()) return;
+    _buffer.clear();
+    _sink.close();
   }
 
   @override

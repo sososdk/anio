@@ -67,9 +67,11 @@ abstract interface class BufferedSource implements Source {
   int readHexadecimalUnsignedLong();
 
   /// Reads [byteCount] bytes, or all remaining bytes when omitted, and decodes
-  /// them with [encoding].
+  /// them with [encoding]. When omitted, anio's UTF-8 decoding is used; an
+  /// explicit codec (such as [convert.utf8] or `Utf8Codec(allowMalformed:
+  /// false)`) is used directly.
   String readString({
-    convert.Encoding encoding = convert.utf8,
+    convert.Encoding encoding = _anioUtf8Encoding,
     int? byteCount,
   });
 

@@ -36,10 +36,11 @@ abstract interface class BufferedSink implements Sink {
   /// Buffers a Unicode code point encoded as UTF-8.
   void writeUtf8CodePoint(int codePoint);
 
-  /// Buffers [value] encoded with [encoding].
+  /// Buffers [value] encoded with [encoding]. When omitted, anio's UTF-8
+  /// encoding is used; an explicit codec is used directly.
   void writeString(
     String value, {
-    convert.Encoding encoding = convert.utf8,
+    convert.Encoding encoding = _anioUtf8Encoding,
     int start = 0,
     int? end,
   });

@@ -114,8 +114,14 @@ mixin CloseGuard {
     final existing = _closeFuture;
     if (existing != null) return existing;
     if (!beginClose()) return Future<void>.value();
-    final future = Future<void>.sync(action);
-    _closeFuture = future;
-    return future;
+    final completer = Completer<void>();
+    _closeFuture = completer.future;
+    Future<void>.sync(action).then(
+      (_) => completer.complete(),
+      onError: (Object error, StackTrace stackTrace) {
+        completer.completeError(error, stackTrace);
+      },
+    );
+    return completer.future;
   }
 }
