@@ -25,7 +25,7 @@ final class CloseableStream {
 
   StreamSubscription<List<int>>? _subscription;
   bool _started = false;
-  bool _closed = false;
+  Future<void>? _closeFuture;
 
   void _start() {
     if (_started) return;
@@ -44,9 +44,9 @@ final class CloseableStream {
   }
 
   /// Cancels the underlying stream subscription and closes [stream].
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
+  Future<void> close() => _closeFuture ??= _closeImpl();
+
+  Future<void> _closeImpl() async {
     final subscription = _subscription;
     _subscription = null;
     if (subscription != null) {

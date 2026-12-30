@@ -313,10 +313,22 @@ final class DiskCacheManager implements AsyncCloseable {
   /// fetcher and cache close fail, the first error is rethrown after both are
   /// attempted.
   @override
-  Future<void> close() => _closeFuture ??= _closeImpl();
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+    final completer = Completer<void>();
+    _closeFuture = completer.future;
+    _closed = true;
+    _closeImpl().then(
+      (_) => completer.complete(),
+      onError: (Object error, StackTrace stackTrace) {
+        completer.completeError(error, stackTrace);
+      },
+    );
+    return completer.future;
+  }
 
   Future<void> _closeImpl() async {
-    _closed = true;
     Object? firstError;
     StackTrace? firstStack;
     try {
@@ -372,6 +384,15 @@ final class DiskCacheManager implements AsyncCloseable {
       policy.neverExpires,
       policy.maxStale?.inMilliseconds,
       policy.minFresh?.inMilliseconds,
+      _bodyFlightKey(options.body),
+      options.connectTimeout.inMilliseconds,
+      options.writeTimeout.inMilliseconds,
+      options.readTimeout.inMilliseconds,
+      options.followRedirects,
+      options.maxRedirects,
+      options.retries,
+      options.persistentConnection,
+      _extraFlightKey(options.extra),
     ]);
   }
 
@@ -1023,6 +1044,27 @@ final class _SnapshotBody {
   }
 
   Future<void> close() => _snapshot.close();
+}
+
+Object? _bodyFlightKey(Object? body) {
+  if (body == null || body is String) return body;
+  if (body is List<int>) {
+    try {
+      return crypto.sha256.convert(body).toString();
+    } catch (_) {
+      return 'list:${body.join(',')}';
+    }
+  }
+  return 'identity:${body.runtimeType}:${identityHashCode(body)}';
+}
+
+Object? _extraFlightKey(Map<String, dynamic>? extra) {
+  if (extra == null) return null;
+  try {
+    return jsonEncode(extra);
+  } catch (_) {
+    return 'identity:${identityHashCode(extra)}';
+  }
 }
 
 final class _TeeCacheBody {

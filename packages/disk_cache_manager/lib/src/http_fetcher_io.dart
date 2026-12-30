@@ -54,11 +54,24 @@ final class HttpFetcher implements Fetcher {
 
   Future<CacheResponse> _fetchOnce(String url, Uri uri, Options options) async {
     try {
-      var requestFuture = _client.openUrl(options.method, uri);
-      if (options.connectTimeout != Duration.zero) {
-        requestFuture = requestFuture.timeout(options.connectTimeout);
+      final rawRequestFuture = _client.openUrl(options.method, uri);
+      HttpClientRequest request;
+      if (options.connectTimeout == Duration.zero) {
+        request = await rawRequestFuture;
+      } else {
+        try {
+          request = await rawRequestFuture.timeout(options.connectTimeout);
+        } on TimeoutException {
+          unawaited(
+            rawRequestFuture.then((lateRequest) {
+              try {
+                lateRequest.abort();
+              } catch (_) {}
+            }, onError: (_) {}),
+          );
+          rethrow;
+        }
       }
-      final request = await requestFuture;
       request.followRedirects = options.followRedirects;
       request.maxRedirects = options.maxRedirects;
       request.persistentConnection = options.persistentConnection;
@@ -68,15 +81,34 @@ final class HttpFetcher implements Fetcher {
         }
       }
       await _writeBody(request, options.body, options.writeTimeout);
-      var responseFuture = request.close();
-      if (options.writeTimeout != Duration.zero) {
-        responseFuture = responseFuture.timeout(options.writeTimeout);
+      final closeFuture = request.close();
+      final responseFuture = options.writeTimeout == Duration.zero
+          ? closeFuture
+          : closeFuture.timeout(options.writeTimeout);
+      HttpClientResponse response;
+      try {
+        response = await responseFuture;
+      } on TimeoutException catch (error, stackTrace) {
+        closeFuture.ignore();
+        try {
+          request.abort(error, stackTrace);
+        } catch (_) {}
+        rethrow;
       }
-      final response = await responseFuture;
       final headers = <String, List<String>>{};
       response.headers.forEach((name, values) {
         headers[name] = List<String>.from(values);
       });
+      var contentLength = response.contentLength;
+      if (response.compressionState ==
+          HttpClientResponseCompressionState.decompressed) {
+        headers.removeWhere(
+          (name, _) =>
+              name.toLowerCase() == 'content-encoding' ||
+              name.toLowerCase() == 'content-length',
+        );
+        contentLength = -1;
+      }
       Stream<List<int>> stream = response;
       if (options.readTimeout != Duration.zero) {
         stream = stream.timeout(options.readTimeout);
@@ -87,7 +119,7 @@ final class HttpFetcher implements Fetcher {
         options.method,
         headers,
         response.statusCode,
-        response.contentLength,
+        contentLength,
         closeable.stream,
         onClose: closeable.close,
       );
@@ -137,11 +169,19 @@ final class HttpFetcher implements Fetcher {
       return;
     }
     if (body is Stream<List<int>>) {
-      var write = request.addStream(body);
-      if (timeout != Duration.zero) {
-        write = write.timeout(timeout);
+      final uploadFuture = request.addStream(body);
+      final write = timeout == Duration.zero
+          ? uploadFuture
+          : uploadFuture.timeout(timeout);
+      try {
+        await write;
+      } on TimeoutException catch (error, stackTrace) {
+        uploadFuture.ignore();
+        try {
+          request.abort(error, stackTrace);
+        } catch (_) {}
+        rethrow;
       }
-      await write;
       return;
     }
     throw ArgumentError.value(

@@ -296,6 +296,10 @@ accepts an explicit `nowMillis` for pure unit tests.
 - The manager owns the `Fetcher` passed to `open` and closes it in `close()`.
   `HttpFetcher` closes its `HttpClient` only when it created the client; a
   caller-supplied `HttpClient` remains caller-owned.
+- When `HttpClient` transparently decompresses a response body, `HttpFetcher`
+  removes `content-encoding` and compressed `content-length` headers and reports
+  `length` as `-1` (decoded length unknown). Cached entries store the plaintext
+  bytes and their actual cached length.
 - `HttpFetcher` returns responses with any HTTP status code (caching decisions
   are made by the manager), follows redirects according to `Options`, retries
   safe methods (`GET`, `HEAD`, `OPTIONS`, `TRACE`) up to `Options.retries`

@@ -5,7 +5,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:anfs/anfs.dart';
 import 'package:disk_cache_manager/disk_cache_manager.dart';
+import 'package:fs_shim/fs_memory.dart' show newFileSystemMemory;
 import 'package:test/test.dart';
 
 Future<List<int>> _readAll(Stream<List<int>> stream) async {
@@ -291,4 +293,72 @@ void main() {
       ),
     );
   });
+
+  test('decompressed gzip responses drop encoded headers and length', () async {
+    final plain = utf8.encode('hello compressed world');
+    final compressed = gzip.encode(plain);
+    final server = await _serve((request) async {
+      request.response.headers.set('content-encoding', 'gzip');
+      request.response.headers.contentLength = compressed.length;
+      request.response.add(compressed);
+      await request.response.close();
+    });
+    addTearDown(() async => server.close(force: true));
+    final fetcher = HttpFetcher();
+    addTearDown(fetcher.close);
+
+    final response = await fetcher.fetch(
+      'http://127.0.0.1:${server.port}/gzip',
+    );
+    expect(response.headers.keys, isNot(contains('content-encoding')));
+    expect(response.headers.keys, isNot(contains('content-length')));
+    expect(response.length, -1);
+    expect(await _readAll(response.body), plain);
+    await response.close();
+  });
+
+  test(
+    'cached gzip response served by default fetcher matches plaintext',
+    () async {
+      final plain = utf8.encode('hello compressed world');
+      final compressed = gzip.encode(plain);
+      var calls = 0;
+      final server = await _serve((request) async {
+        calls++;
+        request.response.headers.set('content-encoding', 'gzip');
+        request.response.headers.contentLength = compressed.length;
+        request.response.headers.set('cache-control', 'max-age=3600');
+        request.response.headers.set(
+          'date',
+          HttpDate.format(DateTime.now().toUtc()),
+        );
+        request.response.add(compressed);
+        await request.response.close();
+      });
+      addTearDown(() async => server.close(force: true));
+      final fs = FileSystem.of(newFileSystemMemory());
+      final manager = await DiskCacheManager.open(
+        fs,
+        directory: '/gzip-cache',
+        maxSize: 1024 * 1024,
+      );
+      addTearDown(manager.close);
+      const policy = CachePolicy.neverExpires();
+      const options = Options(cachePolicy: policy);
+      final url = 'http://127.0.0.1:${server.port}/gzip';
+
+      final first = await manager.fetch(url, options: options);
+      expect(await _readAll(first.body), plain);
+      await first.close();
+      final second = await manager.fetch(url, options: options);
+      expect(second.fromCache, isTrue);
+      expect(second.headers.keys, isNot(contains('content-encoding')));
+      expect(second.headers.keys, isNot(contains('content-length')));
+      expect(second.length, plain.length);
+      expect(await _readAll(second.body), plain);
+      await second.close();
+      expect(calls, 1);
+      expect(manager.hitCount, 1);
+    },
+  );
 }

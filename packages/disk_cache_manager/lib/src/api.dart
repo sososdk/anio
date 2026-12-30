@@ -268,10 +268,22 @@ final class CacheResponse implements AsyncCloseable {
   /// Releases resources associated with this response and aborts an incomplete
   /// cache write. Closing is idempotent.
   @override
-  Future<void> close() => _closeFuture ??= Future<void>.sync(() async {
-    final callback = onClose;
-    if (callback != null) await callback();
-  });
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+    final completer = Completer<void>();
+    _closeFuture = completer.future;
+    Future<void>.sync(() async {
+      final callback = onClose;
+      if (callback != null) await callback();
+    }).then(
+      (_) => completer.complete(),
+      onError: (Object error, StackTrace stackTrace) {
+        completer.completeError(error, stackTrace);
+      },
+    );
+    return completer.future;
+  }
 }
 
 /// Transforms a [CacheResponse] into a value.
