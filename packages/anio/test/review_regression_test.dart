@@ -319,6 +319,43 @@ void main() {
       expect(gzipTarget.closeCount, 1);
     });
 
+    test('close-tail downstream write failure is not resent on close', () {
+      final deflateTarget = _FailFirstSink();
+      final deflateSink = DeflaterSink(deflateTarget, level: 0);
+      final input = Buffer()..writeBytes(Uint8List(16 * 1024));
+      deflateSink.write(input, input.length);
+      expect(deflateTarget.out.length, 0);
+      expect(deflateSink.close, throwsStateError);
+      expect(deflateTarget.out.length, 0);
+      expect(deflateTarget.closeCount, 1);
+
+      final gzipTarget = _FailFirstSink();
+      final gzipSink = GzipSink(gzipTarget, level: 0);
+      final gzipInput = Buffer()..writeBytes(Uint8List(16 * 1024));
+      gzipSink.write(gzipInput, gzipInput.length);
+      expect(gzipSink.close, throwsStateError);
+      expect(gzipTarget.out.length, 0);
+      expect(gzipTarget.closeCount, 1);
+    });
+
+    test('async close-tail downstream write failure is not resent', () async {
+      final deflateTarget = _FailFirstAsyncSink();
+      final deflateSink = AsyncDeflaterSink(deflateTarget, level: 0);
+      final input = Buffer()..writeBytes(Uint8List(16 * 1024));
+      await deflateSink.write(input, input.length);
+      await expectLater(deflateSink.close(), throwsStateError);
+      expect(deflateTarget.out.length, 0);
+      expect(deflateTarget.closeCount, 1);
+
+      final gzipTarget = _FailFirstAsyncSink();
+      final gzipSink = AsyncGzipSink(gzipTarget, level: 0);
+      final gzipInput = Buffer()..writeBytes(Uint8List(16 * 1024));
+      await gzipSink.write(gzipInput, gzipInput.length);
+      await expectLater(gzipSink.close(), throwsStateError);
+      expect(gzipTarget.out.length, 0);
+      expect(gzipTarget.closeCount, 1);
+    });
+
     test('async failed close does not resend rejected output', () async {
       final cipherTarget = _FailFirstAsyncSink();
       final cipherSink = AsyncCipherSink(cipherTarget, _ctrEngine());

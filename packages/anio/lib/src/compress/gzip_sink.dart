@@ -106,20 +106,38 @@ final class GzipSink with CloseGuard implements Sink {
     if (!beginClose()) return;
     Object? firstError;
     StackTrace? firstStack;
+    var discardPending = _failed;
     if (!_failed) {
       try {
         _ensureHeader();
-        final tail = _driver.finishAndDrain();
-        if (tail.isNotEmpty) _sink.writeBytes(tail);
-        _sink.writeBytes(_footerBytes());
       } catch (error, stackTrace) {
+        discardPending = true;
         firstError = error;
         firstStack = stackTrace;
       }
+      if (firstError == null) {
+        Uint8List? tail;
+        try {
+          tail = _driver.finishAndDrain();
+        } catch (error, stackTrace) {
+          firstError = error;
+          firstStack = stackTrace;
+        }
+        if (firstError == null && tail != null) {
+          try {
+            if (tail.isNotEmpty) _sink.writeBytes(tail);
+            _sink.writeBytes(_footerBytes());
+          } catch (error, stackTrace) {
+            discardPending = true;
+            firstError = error;
+            firstStack = stackTrace;
+          }
+        }
+      }
     }
     try {
-      if (_failed && _sink is RealBufferedSink) {
-        (_sink)._closeWithoutEmitting();
+      if (discardPending && _sink is RealBufferedSink) {
+        _sink._closeWithoutEmitting();
       } else {
         _sink.close();
       }
@@ -224,20 +242,38 @@ final class AsyncGzipSink with CloseGuard implements AsyncSink {
   Future<void> close() => closeOnce(() async {
         Object? firstError;
         StackTrace? firstStack;
+        var discardPending = _failed;
         if (!_failed) {
           try {
             await _ensureHeader();
-            final tail = _driver.finishAndDrain();
-            if (tail.isNotEmpty) await _sink.writeBytes(tail);
-            await _sink.writeBytes(_footerBytes());
           } catch (error, stackTrace) {
+            discardPending = true;
             firstError = error;
             firstStack = stackTrace;
           }
+          if (firstError == null) {
+            Uint8List? tail;
+            try {
+              tail = _driver.finishAndDrain();
+            } catch (error, stackTrace) {
+              firstError = error;
+              firstStack = stackTrace;
+            }
+            if (firstError == null && tail != null) {
+              try {
+                if (tail.isNotEmpty) await _sink.writeBytes(tail);
+                await _sink.writeBytes(_footerBytes());
+              } catch (error, stackTrace) {
+                discardPending = true;
+                firstError = error;
+                firstStack = stackTrace;
+              }
+            }
+          }
         }
         try {
-          if (_failed && _sink is RealAsyncBufferedSink) {
-            await (_sink)._closeWithoutEmitting();
+          if (discardPending && _sink is RealAsyncBufferedSink) {
+            await _sink._closeWithoutEmitting();
           } else {
             await _sink.close();
           }

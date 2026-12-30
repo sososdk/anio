@@ -75,18 +75,28 @@ final class CipherSink with CloseGuard implements Sink {
     if (!beginClose()) return;
     Object? firstError;
     StackTrace? firstStack;
+    var discardPending = _failed;
     if (!_failed) {
+      Uint8List? tail;
       try {
-        final tail = engine.finish();
-        if (tail.isNotEmpty) _sink.writeBytes(tail);
+        tail = engine.finish();
       } catch (error, stackTrace) {
         firstError = error;
         firstStack = stackTrace;
       }
+      if (firstError == null && tail != null && tail.isNotEmpty) {
+        try {
+          _sink.writeBytes(tail);
+        } catch (error, stackTrace) {
+          discardPending = true;
+          firstError = error;
+          firstStack = stackTrace;
+        }
+      }
     }
     try {
-      if (_failed && _sink is RealBufferedSink) {
-        (_sink)._closeWithoutEmitting();
+      if (discardPending && _sink is RealBufferedSink) {
+        _sink._closeWithoutEmitting();
       } else {
         _sink.close();
       }
@@ -167,18 +177,28 @@ final class AsyncCipherSink with CloseGuard implements AsyncSink {
   Future<void> close() => closeOnce(() async {
         Object? firstError;
         StackTrace? firstStack;
+        var discardPending = _failed;
         if (!_failed) {
+          Uint8List? tail;
           try {
-            final tail = engine.finish();
-            if (tail.isNotEmpty) await _sink.writeBytes(tail);
+            tail = engine.finish();
           } catch (error, stackTrace) {
             firstError = error;
             firstStack = stackTrace;
           }
+          if (firstError == null && tail != null && tail.isNotEmpty) {
+            try {
+              await _sink.writeBytes(tail);
+            } catch (error, stackTrace) {
+              discardPending = true;
+              firstError = error;
+              firstStack = stackTrace;
+            }
+          }
         }
         try {
-          if (_failed && _sink is RealAsyncBufferedSink) {
-            await (_sink)._closeWithoutEmitting();
+          if (discardPending && _sink is RealAsyncBufferedSink) {
+            await _sink._closeWithoutEmitting();
           } else {
             await _sink.close();
           }

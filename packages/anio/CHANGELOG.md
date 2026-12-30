@@ -3,7 +3,7 @@
 - Fixed `readUtf8LineStrict` with a `limit` to accept short lines from fresh or live sources without requiring `limit + 1` bytes, and fixed `rangeEquals`/`readUtf8LineStrict` integer-overflow boundaries.
 - Fixed malformed UTF-8 code points such as `E2 61` to be replaced immediately instead of being reported as truncated, and made explicit `Utf8Codec` settings honored by string codecs and buffered string methods while keeping omitted-encoding defaults unchanged.
 - Fixed raw DEFLATE frame completion when fewer than the maximum Huffman code width remain, avoiding an unnecessary upstream read or stall.
-- Failed `CipherSink`/`DeflaterSink`/`GzipSink` close no longer re-emits rejected output left in internal buffered sinks.
+- Failed `CipherSink`/`DeflaterSink`/`GzipSink` close (including failures while writing close-time tail/trailer bytes) no longer re-emits rejected output left in internal buffered sinks; finish-stage format errors still preserve previously accepted buffered output.
 - Made `ByteQueue.restore` length accounting consistent after appending, made `BitReader.ensureBits` non-mutating on failure, and avoided quadratic list shifting in `DartDeflateEngine`.
 - Made `HashingSource`/`AsyncHashingSource` close idempotently and reject post-close reads, made `CloseGuard.closeOnce` reentrancy-safe, fixed empty-range `indexOfBytes` and empty-`Options` closed checks, and rejected `null` values in `TypedOptions`.
 
